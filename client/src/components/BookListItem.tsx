@@ -1,11 +1,14 @@
 import { useState, useRef, useEffect } from 'react'
-import { BookOpen, MoreVertical, Download, Send, Check, CheckSquare, MoreHorizontal, Info } from 'lucide-react'
+import { BookOpen, MoreVertical, Download, Send, Check, CheckSquare, MoreHorizontal, Info, CloudDownload, Trash2, CheckCircle2, X } from 'lucide-react'
 import { useQuery, useMutation } from '@tanstack/react-query'
 import { Book, EmailAddress } from '../types'
 import * as api from '../api/client'
 import SendDialog from './SendDialog'
 import { useStore } from '../store'
 import { useToast } from '../contexts/toast'
+import { useOfflineStore } from '../offline/store'
+import { formatBytes, isOfflineSupported } from '../offline/db'
+import { useBookCoverUrl } from '../offline/covers'
 
 interface BookListItemProps {
   book: Book
@@ -35,14 +38,42 @@ export default function BookListItem({ book, onClick }: BookListItemProps) {
   const menuRef = useRef<HTMLDivElement>(null)
   const { selectionMode, selectedBookIds, toggleBookSelection, selectRangeBooks, lastSelectedId, visibleBookIds, setSearchQuery, setSelectionMode, setSelectedBookId } = useStore()
 
-  const coverUrl = book.cover_filename && !imgError
-    ? `/api/books/${book.id}/cover?t=${book.date_modified ?? ''}`
-    : null
+  const offlineRecord = useOfflineStore(s => s.downloadedBooks[book.id])
+  const activeDownload = useOfflineStore(s => s.activeDownloads[book.id])
+  const downloadBook = useOfflineStore(s => s.downloadBook)
+  const cancelDownload = useOfflineStore(s => s.cancelDownload)
+  const removeBook = useOfflineStore(s => s.removeBook)
+  const canSaveOffline = isOfflineSupported(book)
+
+  const coverUrl = useBookCoverUrl(book, imgError)
 
   const badge = book.file_format ? book.file_format.toUpperCase().replace('.', '') : null
   const isSelected = selectedBookIds.includes(book.id)
 
   const { addToast } = useToast()
+
+  const handleSaveOffline = async () => {
+    setMenuOpen(false)
+    try {
+      const rec = await downloadBook(book)
+      addToast('success', `Saved "${book.title || book.filename}" for offline reading (${formatBytes(rec.fileSize + rec.coverSize)})`)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Offline download failed'
+      if (msg !== 'Download cancelled') {
+        addToast('error', msg)
+      }
+    }
+  }
+
+  const handleRemoveOffline = async () => {
+    setMenuOpen(false)
+    try {
+      const freed = await removeBook(book.id)
+      addToast('success', `Removed offline copy (${formatBytes(freed)} freed)`)
+    } catch (err) {
+      addToast('error', err instanceof Error ? err.message : 'Failed to remove offline copy')
+    }
+  }
 
   const { data: emailAddresses = [] } = useQuery<EmailAddress[]>({
     queryKey: ['emailAddresses'],
@@ -138,7 +169,21 @@ export default function BookListItem({ book, onClick }: BookListItemProps) {
 
           {/* Title + Author */}
           <div className="flex-1 min-w-0 flex flex-col gap-0.5">
-            <p className="text-ink text-sm font-medium leading-snug truncate">{book.title ?? book.filename}</p>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <p className="text-ink text-sm font-medium leading-snug truncate">{book.title ?? book.filename}</p>
+              {activeDownload ? (
+                <span className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-accent/15 text-accent">
+                  {activeDownload.progress}%
+                </span>
+              ) : offlineRecord ? (
+                <span
+                  className="shrink-0 text-emerald-500"
+                  title={`Available offline (${formatBytes(offlineRecord.fileSize + offlineRecord.coverSize)})`}
+                >
+                  <CheckCircle2 size={14} />
+                </span>
+              ) : null}
+            </div>
             {book.author && (
               <button
                 type="button"
@@ -202,9 +247,27 @@ export default function BookListItem({ book, onClick }: BookListItemProps) {
                   className="flex items-center gap-2 w-full px-3 py-2 text-sm text-ink hover:bg-surface-high transition-colors">
                   <CheckSquare size={14} className="text-ink-muted" /> Select
                 </button>
+                {canSaveOffline && (
+                  activeDownload ? (
+                    <button type="button" onClick={() => { setMenuOpen(false); cancelDownload(book.id) }}
+                      className="flex items-center gap-2 w-full px-3 py-2 text-sm text-danger hover:bg-danger/10 transition-colors">
+                      <X size={14} /> Cancel ({activeDownload.progress}%)
+                    </button>
+                  ) : offlineRecord ? (
+                    <button type="button" onClick={handleRemoveOffline}
+                      className="flex items-center gap-2 w-full px-3 py-2 text-sm text-danger hover:bg-danger/10 transition-colors">
+                      <Trash2 size={14} /> Remove offline
+                    </button>
+                  ) : (
+                    <button type="button" onClick={handleSaveOffline}
+                      className="flex items-center gap-2 w-full px-3 py-2 text-sm text-ink hover:bg-surface-high transition-colors">
+                      <CloudDownload size={14} className="text-accent" /> Save offline
+                    </button>
+                  )
+                )}
                 <a href={api.getDownloadUrl(book.id)} download onClick={() => setMenuOpen(false)}
                   className="flex items-center gap-2 px-3 py-2 text-sm text-ink hover:bg-surface-high transition-colors">
-                  <Download size={14} className="text-ink-muted" /> Download
+                  <Download size={14} className="text-ink-muted" /> Download file
                 </a>
                 {emailAddresses.length > 0 && (
                   <div className="flex items-stretch">

@@ -1,10 +1,12 @@
 {
+  "id": "/",
   "name": "Bookie+",
   "short_name": "Bookie+",
-  "description": "Personal ebook library",
+  "description": "Personal ebook and audiobook library",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#1e1b2e",
+  "background_color": "#16161e",
   "theme_color": "#1e1b2e",
   "icons": [
     {

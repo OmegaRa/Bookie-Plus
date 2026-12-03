@@ -1,7 +1,9 @@
 import { useState, useRef, useEffect } from 'react'
 import { Play, Pause, Volume2, VolumeX, SkipBack, SkipForward, BookOpen } from 'lucide-react'
 import { Book } from '../types'
-import { saveBookProgress } from '../api/client'
+import { getOfflineFile } from '../offline/db'
+import { useBookCoverUrl } from '../offline/covers'
+import { useOfflineStore } from '../offline/store'
 
 interface AudiobookPlayerProps {
   book: Book
@@ -29,7 +31,22 @@ export default function AudiobookPlayer({ book, onClose }: AudiobookPlayerProps)
   const [duration, setDuration] = useState(0)
   const [volume, setVolume] = useState(1)
   const [isMuted, setIsMuted] = useState(false)
-  const [metadata, setMetadata] = useState<AudiobookMetadata | null>(null)
+  const [metadata, setMetadata] = useState<AudiobookMetadata | null>(() => {
+    const offlineMeta = useOfflineStore.getState().downloadedBooks[book.id]?.audiobookMeta
+    if (offlineMeta) {
+      return {
+        title: offlineMeta.title || book.title || book.filename,
+        author: offlineMeta.author,
+        narrator: offlineMeta.narrator,
+        duration: offlineMeta.duration,
+        format: offlineMeta.format,
+        chapters: offlineMeta.chapters,
+      }
+    }
+    return null
+  })
+  const [audioSrc, setAudioSrc] = useState<string | null>(null)
+  const [audioError, setAudioError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [showChapters, setShowChapters] = useState(false)
   const [playbackSpeed, setPlaybackSpeed] = useState(1.0)
@@ -58,7 +75,7 @@ export default function AudiobookPlayer({ book, onClose }: AudiobookPlayerProps)
       if (!dur) return
       const progress = parseFloat((time / dur).toFixed(4))
       lastSavedTimeRef.current = time
-      saveBookProgress(id, {
+      useOfflineStore.getState().saveProgress(id, {
         progress: Math.min(1, Math.max(0, progress)),
         progress_location: String(time),
         read_status: progress >= 0.99 ? 'finished' : 'reading'
@@ -90,7 +107,7 @@ export default function AudiobookPlayer({ book, onClose }: AudiobookPlayerProps)
       const { currentTime: currTime, duration: dur, id } = stateRef.current
       if (dur && currTime > 0) {
         const progress = parseFloat((currTime / dur).toFixed(4))
-        saveBookProgress(id, {
+        useOfflineStore.getState().saveProgress(id, {
           progress: Math.min(1, Math.max(0, progress)),
           progress_location: String(currTime),
           read_status: progress >= 0.99 ? 'finished' : 'reading'
@@ -116,14 +133,51 @@ export default function AudiobookPlayer({ book, onClose }: AudiobookPlayerProps)
     }
   }
 
-  const coverUrl = book.cover_filename ? `/api/books/${book.id}/cover?t=${book.date_modified ?? ''}` : null
   const [imgError, setImgError] = useState(false)
+  const coverUrl = useBookCoverUrl(book, imgError)
 
   useEffect(() => {
-    // Fetch audiobook metadata
+    let active = true
+    let createdObjectUrl: string | null = null
+
+    const resolveAudioSource = async () => {
+      setAudioError(null)
+      setIsLoading(true)
+      try {
+        const localBlob = await getOfflineFile(book.id).catch(() => null)
+        if (!active) return
+        if (localBlob) {
+          createdObjectUrl = URL.createObjectURL(localBlob)
+          setAudioSrc(createdObjectUrl)
+          return
+        }
+        if (useOfflineStore.getState().isOffline) {
+          setAudioError("This audiobook hasn't been downloaded for offline listening.")
+          setIsLoading(false)
+          return
+        }
+        setAudioSrc(`/api/audiobooks/${book.id}/stream`)
+      } catch (err: any) {
+        if (active) {
+          setAudioError(err?.message || 'Failed to load audiobook')
+          setIsLoading(false)
+        }
+      }
+    }
+
+    resolveAudioSource()
+    return () => {
+      active = false
+      if (createdObjectUrl) URL.revokeObjectURL(createdObjectUrl)
+    }
+  }, [book.id])
+
+  useEffect(() => {
+    if (useOfflineStore.getState().isOffline) return
+    // Fetch fresh audiobook metadata when online
     const fetchMetadata = async () => {
       try {
-        const response = await fetch(`/api/audiobooks/${book.id}/metadata`)
+        const response = await fetch(`/api/audiobooks/${book.id}/metadata`, { credentials: 'include' })
         if (response.ok) {
           const data = await response.json()
           setMetadata(data)
@@ -229,6 +283,11 @@ export default function AudiobookPlayer({ book, onClose }: AudiobookPlayerProps)
         
         {/* Title and Author */}
         <div className="text-center">
+          {audioError && (
+            <div className="mb-3 px-3 py-2 rounded-lg bg-danger/10 border border-danger/30 text-danger text-xs max-w-md mx-auto">
+              {audioError}
+            </div>
+          )}
           <h2 className="text-2xl font-bold text-ink truncate">
             {metadata?.title || book.title || book.filename}
           </h2>
@@ -407,35 +466,43 @@ export default function AudiobookPlayer({ book, onClose }: AudiobookPlayerProps)
       </div>
 
       {/* Audio Element */}
-      <audio
-        ref={audioRef}
-        src={`/api/audiobooks/${book.id}/stream`}
-        onPlay={() => {
-          setIsPlaying(true)
-          if (audioRef.current) {
-            audioRef.current.playbackRate = playbackSpeed
-          }
-        }}
-        onPause={() => setIsPlaying(false)}
-        onLoadedMetadata={(e) => {
-          const dur = e.currentTarget.duration
-          setDuration(dur)
-          setIsLoading(false)
-          e.currentTarget.playbackRate = playbackSpeed
-          
-          if (book.progress_location) {
-            const startSecs = parseFloat(book.progress_location)
-            if (!isNaN(startSecs) && startSecs > 0 && startSecs < dur) {
-              e.currentTarget.currentTime = startSecs
-              setCurrentTime(startSecs)
-              lastSavedTimeRef.current = startSecs
+      {audioSrc && (
+        <audio
+          ref={audioRef}
+          src={audioSrc}
+          onPlay={() => {
+            setIsPlaying(true)
+            if (audioRef.current) {
+              audioRef.current.playbackRate = playbackSpeed
             }
-          }
-        }}
-        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-        onEnded={() => setIsPlaying(false)}
-        crossOrigin="anonymous"
-      />
+          }}
+          onPause={() => setIsPlaying(false)}
+          onLoadedMetadata={(e) => {
+            const dur = e.currentTarget.duration
+            setDuration(dur)
+            setIsLoading(false)
+            e.currentTarget.playbackRate = playbackSpeed
+
+            const offlineRec = useOfflineStore.getState().downloadedBooks[book.id]
+            const rawLoc =
+              offlineRec?.pendingProgressSync && offlineRec.book.progress_location
+                ? offlineRec.book.progress_location
+                : book.progress_location || offlineRec?.book.progress_location
+
+            if (rawLoc) {
+              const startSecs = parseFloat(rawLoc)
+              if (!isNaN(startSecs) && startSecs > 0 && startSecs < dur) {
+                e.currentTarget.currentTime = startSecs
+                setCurrentTime(startSecs)
+                lastSavedTimeRef.current = startSecs
+              }
+            }
+          }}
+          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+          onEnded={() => setIsPlaying(false)}
+          crossOrigin={audioSrc.startsWith('blob:') ? undefined : 'anonymous'}
+        />
+      )}
     </div>
   )
 }

@@ -288,8 +288,32 @@ export function logout(): Promise<void> {
   return api<void>('/api/auth/logout', { method: 'POST' })
 }
 
-export function getAuthStatus(): Promise<AuthStatus> {
-  return api<AuthStatus>('/api/auth/status')
+export function isNetworkError(err: unknown): boolean {
+  if (!err) return false
+  if (err instanceof DOMException && err.name === 'AbortError') return true
+  if (err instanceof TypeError) return true
+  if (err instanceof Error) {
+    const msg = err.message.toLowerCase()
+    return (
+      msg.includes('failed to fetch') ||
+      msg.includes('networkerror') ||
+      msg.includes('network request failed') ||
+      msg.includes('load failed') ||
+      msg.includes('aborted') ||
+      msg.includes('offline')
+    )
+  }
+  return false
+}
+
+export async function getAuthStatus(timeoutMs = 4500): Promise<AuthStatus> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await api<AuthStatus>('/api/auth/status', { signal: controller.signal })
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 // ─── User management ──────────────────────────────────────────────────────────

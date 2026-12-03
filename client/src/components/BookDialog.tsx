@@ -1,8 +1,11 @@
 import { useState, useRef, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { BookOpen, Trash2, Save, Image, ChevronDown, Check, AlertCircle, X } from 'lucide-react'
+import { BookOpen, Trash2, Save, Image, ChevronDown, Check, AlertCircle, X, CloudDownload, CheckCircle2 } from 'lucide-react'
 import * as api from '../api/client'
 import { Book, Tag, MetaResult } from '../types'
+import { useOfflineStore } from '../offline/store'
+import { formatBytes, isOfflineSupported } from '../offline/db'
+import { useToast } from '../contexts/toast'
 import Dialog from './Dialog'
 import MetaDialog from './MetaDialog'
 import CoverDialog from './CoverDialog'
@@ -99,6 +102,13 @@ function TagDropdown({ allTags, bookTags, onTagAdded, onTagRemoved }: TagDropdow
 
 export default function BookDialog({ bookId, onClose, onDelete }: BookDialogProps) {
   const qc = useQueryClient()
+  const { addToast } = useToast()
+
+  const offlineRecord = useOfflineStore(s => s.downloadedBooks[bookId])
+  const activeDownload = useOfflineStore(s => s.activeDownloads[bookId])
+  const downloadBook = useOfflineStore(s => s.downloadBook)
+  const cancelDownload = useOfflineStore(s => s.cancelDownload)
+  const removeBook = useOfflineStore(s => s.removeBook)
 
   const { data: book, isLoading, isError } = useQuery<Book>({
     queryKey: ['book', bookId],
@@ -279,6 +289,27 @@ export default function BookDialog({ bookId, onClose, onDelete }: BookDialogProp
 
   // Check if book is a readable ebook format
   const isReadableFormat = book && ['epub', 'pdf'].includes(book.file_format?.toLowerCase() || '')
+  const canSaveOffline = book ? isOfflineSupported(book) : false
+
+  const handleSaveOffline = async () => {
+    if (!book) return
+    try {
+      const rec = await downloadBook(book)
+      addToast('success', `Saved "${book.title || book.filename}" for offline use (${formatBytes(rec.fileSize + rec.coverSize)})`)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Offline download failed'
+      if (msg !== 'Download cancelled') addToast('error', msg)
+    }
+  }
+
+  const handleRemoveOffline = async () => {
+    try {
+      const freed = await removeBook(bookId)
+      addToast('success', `Removed offline copy from this device (${formatBytes(freed)} freed)`)
+    } catch (err) {
+      addToast('error', err instanceof Error ? err.message : 'Failed to remove offline copy')
+    }
+  }
 
   const footer = (
     <div className="flex items-center justify-between gap-3">
@@ -444,6 +475,63 @@ export default function BookDialog({ bookId, onClose, onDelete }: BookDialogProp
               )}
             </div>
             </div>
+          </div>
+        )}
+
+        {/* Offline availability bar */}
+        {book && canSaveOffline && (
+          <div className="mx-5 mb-3 px-3 py-2.5 rounded-lg bg-surface-raised border border-line flex flex-wrap items-center justify-between gap-2 text-xs">
+            {activeDownload ? (
+              <div className="flex-1 flex flex-col gap-1.5 min-w-[180px]">
+                <div className="flex items-center justify-between text-ink">
+                  <span className="font-medium">Saving for offline… {activeDownload.progress}%</span>
+                  <button
+                    type="button"
+                    onClick={() => cancelDownload(book.id)}
+                    className="text-danger hover:underline font-medium"
+                  >
+                    Cancel
+                  </button>
+                </div>
+                <div className="w-full h-1.5 rounded-full bg-surface-high overflow-hidden">
+                  <div
+                    className="h-full bg-accent transition-all duration-150"
+                    style={{ width: `${Math.max(4, activeDownload.progress)}%` }}
+                  />
+                </div>
+              </div>
+            ) : offlineRecord ? (
+              <>
+                <div className="flex items-center gap-2 text-emerald-500 font-medium">
+                  <CheckCircle2 size={14} />
+                  <span>
+                    Saved on this device ({formatBytes(offlineRecord.fileSize + offlineRecord.coverSize)})
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRemoveOffline}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium text-danger border border-danger/30 hover:bg-danger/10 transition-colors"
+                >
+                  <Trash2 size={12} />
+                  Remove from device
+                </button>
+              </>
+            ) : (
+              <>
+                <span className="text-ink-muted">
+                  Not saved on this device for offline {book.is_audiobook ? 'listening' : 'reading'}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleSaveOffline}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium text-accent border border-accent/40 bg-accent/10 hover:bg-accent/20 transition-colors"
+                >
+                  <CloudDownload size={13} />
+                  Save offline
+                </button>
+              </>
+            )}
           </div>
         )}
 

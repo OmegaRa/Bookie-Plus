@@ -10,7 +10,7 @@ interface PersistedPrefs {
   perPage: number
   page: number
   filters: Filters
-  view: 'library' | 'settings'
+  view: 'library' | 'settings' | 'downloads'
 }
 
 // ─── Full store shape ─────────────────────────────────────────────────────────
@@ -21,8 +21,8 @@ interface StoreState extends Omit<PersistedPrefs, 'view'> {
   setUser: (user: User | null) => void
 
   // Navigation
-  view: 'library' | 'upload' | 'settings'
-  setView: (view: 'library' | 'upload' | 'settings') => void
+  view: 'library' | 'upload' | 'settings' | 'downloads'
+  setView: (view: 'library' | 'upload' | 'settings' | 'downloads') => void
 
   // Filters (changing any filter resets to page 1)
   filters: Filters

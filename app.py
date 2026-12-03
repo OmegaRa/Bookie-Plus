@@ -606,7 +606,11 @@ def create_app():
     @app.route("/sw.js")
     def service_worker():
         """Serve SW from root scope so it can control all pages."""
-        resp = send_from_directory("static", "sw.js")
+        dist_sw = _REACT_DIST / "sw.js"
+        if dist_sw.exists():
+            resp = send_from_directory(_REACT_DIST, "sw.js")
+        else:
+            resp = send_from_directory("static", "sw.js")
         resp.headers["Service-Worker-Allowed"] = "/"
         resp.headers["Cache-Control"] = "no-cache"
         return resp

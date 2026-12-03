@@ -1,9 +1,9 @@
 import React, { useRef, useState } from 'react';
 import {
   ArrowUpCircle,
-  BookOpen,
   Check,
   ChevronDown,
+  HardDrive,
   Loader2,
   LogOut,
   Monitor,
@@ -13,11 +13,14 @@ import {
   Sun,
   Upload,
   User,
+  WifiOff,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import api from '../api/client';
 import { useStore } from '../store';
+import { useOfflineStore } from '../offline/store';
 import { useToast } from '../contexts/toast';
+import { OFFLINE_USER_STORAGE_KEY } from '../App';
 import SearchBar from './SearchBar';
 
 interface Props {
@@ -40,9 +43,12 @@ function applyTheme(mode: ThemeMode) {
 
 export default function TopBar({ onAuthChange }: Props) {
   const { user, view, setView, setPage } = useStore();
+  const isOffline = useOfflineStore(s => s.isOffline);
+  const downloadedCount = useOfflineStore(s => Object.keys(s.downloadedBooks).length);
+  const activeDownloadCount = useOfflineStore(s => Object.keys(s.activeDownloads).length);
   const { addToast } = useToast();
-  const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: api.getSettings, staleTime: 60_000 });
-  const { data: updateInfo } = useQuery({ queryKey: ['update-check'], queryFn: api.getUpdateInfo, staleTime: 3_600_000, retry: false });
+  const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: api.getSettings, staleTime: 60_000, enabled: !isOffline });
+  const { data: updateInfo } = useQuery({ queryKey: ['update-check'], queryFn: api.getUpdateInfo, staleTime: 3_600_000, retry: false, enabled: !isOffline });
   const displayName = (typeof settings?.display_name === 'string' && settings.display_name ? settings.display_name : null) || user?.username;
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -77,8 +83,11 @@ export default function TopBar({ onAuthChange }: Props) {
   async function handleLogout() {
     setUserMenuOpen(false);
     try {
+      localStorage.removeItem(OFFLINE_USER_STORAGE_KEY);
+    } catch { /* ignore */ }
+    try {
       await api.logout();
-    } finally {
+    } catch { /* ignore if offline */ } finally {
       onAuthChange();
     }
   }
@@ -99,7 +108,11 @@ export default function TopBar({ onAuthChange }: Props) {
     <header className="relative sticky top-0 z-40 h-14 bg-surface-card border-b border-line flex items-center gap-3 px-4">
       {/* Brand — always visible */}
       <button
-        onClick={() => { setView('library'); setPage(1); history.replaceState(null, '', window.location.pathname + window.location.search) }}
+        onClick={() => {
+          setView(isOffline ? 'downloads' : 'library');
+          setPage(1);
+          history.replaceState(null, '', window.location.pathname + window.location.search);
+        }}
         className="flex items-center gap-2.5 shrink-0 text-ink hover:text-accent transition-colors"
       >
         <img src="/static/icon-192.png" alt="Bookie+ Logo" className="w-7 h-7 object-contain rounded-md" />
@@ -107,30 +120,63 @@ export default function TopBar({ onAuthChange }: Props) {
       </button>
 
       {/* Desktop search — absolutely centered in header */}
-      <div className="hidden lg:flex absolute inset-x-0 justify-center pointer-events-none">
-        <div className="w-full max-w-sm px-4 pointer-events-auto">
-          <SearchBar />
+      {!isOffline && view === 'library' && (
+        <div className="hidden lg:flex absolute inset-x-0 justify-center pointer-events-none">
+          <div className="w-full max-w-sm px-4 pointer-events-auto">
+            <SearchBar />
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Spacer on mobile/tablet */}
       <div className="flex-1 lg:hidden" />
 
       {/* Actions */}
       <div className="flex items-center gap-1 shrink-0 ml-auto">
-        {/* Upload */}
+        {isOffline && (
+          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-accent/15 text-accent text-xs font-medium mr-1">
+            <WifiOff className="w-3 h-3" />
+            <span className="hidden sm:inline">Offline</span>
+          </span>
+        )}
+
+        {/* Offline / Downloads */}
         <button
-          onClick={() => setView('upload')}
-          title="Upload books"
+          onClick={() => setView(view === 'downloads' && !isOffline ? 'library' : 'downloads')}
+          title="Offline library & device storage"
+          aria-label="Offline library"
           className={[
-            'w-9 h-9 flex items-center justify-center rounded transition-colors',
-            view === 'upload'
+            'relative h-9 px-2.5 flex items-center justify-center gap-1.5 rounded transition-colors',
+            view === 'downloads' || isOffline
               ? 'text-accent bg-accent-muted'
               : 'text-ink-muted hover:text-ink hover:bg-surface-raised',
           ].join(' ')}
         >
-          <Upload className="w-4 h-4" />
+          {activeDownloadCount > 0 ? (
+            <Loader2 className="w-4 h-4 animate-spin text-accent" />
+          ) : (
+            <HardDrive className="w-4 h-4" />
+          )}
+          {downloadedCount > 0 && (
+            <span className="text-xs font-semibold tabular-nums">{downloadedCount}</span>
+          )}
         </button>
+
+        {/* Upload */}
+        {!isOffline && (
+          <button
+            onClick={() => setView('upload')}
+            title="Upload books"
+            className={[
+              'w-9 h-9 flex items-center justify-center rounded transition-colors',
+              view === 'upload'
+                ? 'text-accent bg-accent-muted'
+                : 'text-ink-muted hover:text-ink hover:bg-surface-raised',
+            ].join(' ')}
+          >
+            <Upload className="w-4 h-4" />
+          </button>
+        )}
 
         {/* User menu */}
         <div
@@ -162,23 +208,38 @@ export default function TopBar({ onAuthChange }: Props) {
               </div>
 
               <button
-                onClick={() => { setUserMenuOpen(false); setView('settings'); }}
+                onClick={() => { setUserMenuOpen(false); setView('downloads'); }}
                 className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-ink hover:bg-surface-high transition-colors"
               >
-                <Settings className="w-3.5 h-3.5 text-ink-muted" />
-                Settings
+                <HardDrive className="w-3.5 h-3.5 text-ink-muted" />
+                <span className="flex-1 text-left">Offline library</span>
+                {downloadedCount > 0 && (
+                  <span className="text-xs text-ink-muted">{downloadedCount}</span>
+                )}
               </button>
 
-              <button
-                onClick={handleScan}
-                disabled={scanning}
-                className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-ink hover:bg-surface-high transition-colors disabled:opacity-50"
-              >
-                {scanning
-                  ? <Loader2 className="w-3.5 h-3.5 text-ink-muted animate-spin" />
-                  : <RefreshCw className="w-3.5 h-3.5 text-ink-muted" />}
-                Refresh library
-              </button>
+              {!isOffline && (
+                <>
+                  <button
+                    onClick={() => { setUserMenuOpen(false); setView('settings'); }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-ink hover:bg-surface-high transition-colors"
+                  >
+                    <Settings className="w-3.5 h-3.5 text-ink-muted" />
+                    Settings
+                  </button>
+
+                  <button
+                    onClick={handleScan}
+                    disabled={scanning}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-ink hover:bg-surface-high transition-colors disabled:opacity-50"
+                  >
+                    {scanning
+                      ? <Loader2 className="w-3.5 h-3.5 text-ink-muted animate-spin" />
+                      : <RefreshCw className="w-3.5 h-3.5 text-ink-muted" />}
+                    Refresh library
+                  </button>
+                </>
+              )}
 
               {/* Appearance */}
               <div className="border-t border-line mt-1 pt-1">

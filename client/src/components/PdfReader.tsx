@@ -2,7 +2,8 @@ import { useState, useEffect, useRef } from 'react'
 import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut, X } from 'lucide-react'
 import * as pdfjsLib from 'pdfjs-dist'
 import { Book } from '../types'
-import { saveBookProgress } from '../api/client'
+import { getOfflineFile } from '../offline/db'
+import { useOfflineStore } from '../offline/store'
 // @ts-ignore
 import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
@@ -20,35 +21,81 @@ export default function PdfReader({ book, onClose }: PdfReaderProps) {
   const [currentPage, setCurrentPage] = useState(1)
   const [totalPages, setTotalPages] = useState(0)
   const [isLoading, setIsLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
   const [scale, setScale] = useState(1.5)
 
   useEffect(() => {
+    let isMounted = true
+    let loadedDoc: pdfjsLib.PDFDocumentProxy | null = null
+
     const loadPdf = async () => {
       try {
-        const pdfDoc = await pdfjsLib.getDocument(`/api/books/${book.id}/download`).promise
+        setError(null)
+        setIsLoading(true)
+
+        const localBlob = await getOfflineFile(book.id).catch(() => null)
+        let pdfDoc: pdfjsLib.PDFDocumentProxy
+
+        if (localBlob) {
+          const buffer = await localBlob.arrayBuffer()
+          pdfDoc = await pdfjsLib.getDocument({ data: new Uint8Array(buffer) }).promise
+        } else if (useOfflineStore.getState().isOffline) {
+          if (isMounted) {
+            setError("This book hasn't been downloaded for offline reading.")
+            setIsLoading(false)
+          }
+          return
+        } else {
+          pdfDoc = await pdfjsLib.getDocument({
+            url: `/api/books/${book.id}/download`,
+            withCredentials: true,
+          }).promise
+        }
+
+        if (!isMounted) {
+          pdfDoc.destroy().catch(() => {})
+          return
+        }
+
+        loadedDoc = pdfDoc
         setPdf(pdfDoc)
         setTotalPages(pdfDoc.numPages)
-        const startPage = book.progress_location ? parseInt(book.progress_location, 10) : 1
-        setCurrentPage(Math.min(pdfDoc.numPages, Math.max(1, startPage)))
+
+        const offlineRec = useOfflineStore.getState().downloadedBooks[book.id]
+        const rawLoc =
+          offlineRec?.pendingProgressSync && offlineRec.book.progress_location
+            ? offlineRec.book.progress_location
+            : book.progress_location || offlineRec?.book.progress_location
+        const startPage = rawLoc ? parseInt(rawLoc, 10) : 1
+        setCurrentPage(Math.min(pdfDoc.numPages, Math.max(1, isNaN(startPage) ? 1 : startPage)))
         setIsLoading(false)
-      } catch (error) {
-        console.error('Failed to load PDF:', error)
-        setIsLoading(false)
+      } catch (err: any) {
+        console.error('Failed to load PDF:', err)
+        if (isMounted) {
+          setError(err?.message || 'Failed to load PDF')
+          setIsLoading(false)
+        }
       }
     }
 
     loadPdf()
+    return () => {
+      isMounted = false
+      if (loadedDoc) {
+        loadedDoc.destroy().catch(() => {})
+      }
+    }
   }, [book.id])
 
   useEffect(() => {
-    if (isLoading || !totalPages || !currentPage) return
+    if (isLoading || error || !totalPages || !currentPage) return
     const progress = totalPages > 0 ? parseFloat((currentPage / totalPages).toFixed(4)) : 0.0
-    saveBookProgress(book.id, {
+    useOfflineStore.getState().saveProgress(book.id, {
       progress,
       progress_location: String(currentPage),
       read_status: currentPage === totalPages ? 'finished' : 'reading'
     }).catch(err => console.error('Failed to save PDF progress:', err))
-  }, [currentPage, totalPages, isLoading, book.id])
+  }, [currentPage, totalPages, isLoading, error, book.id])
 
   useEffect(() => {
     if (!pdf || !canvasRef.current) return
@@ -125,7 +172,12 @@ export default function PdfReader({ book, onClose }: PdfReaderProps) {
             </div>
           </div>
         )}
-        {!isLoading && (
+        {!isLoading && error && (
+          <div className="text-center px-6 text-sm text-danger">
+            {error}
+          </div>
+        )}
+        {!isLoading && !error && (
           <canvas
             ref={canvasRef}
             className="shadow-lg rounded border border-line/30"

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2, BookOpen, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { useStore } from '../store'
+import { useOfflineStore } from '../offline/store'
 import * as api from '../api/client'
 import { Book } from '../types'
 import FilterBar from '../components/FilterBar'
@@ -65,6 +66,13 @@ export default function LibraryPage() {
       }),
     placeholderData: prev => prev,
   })
+
+  // If the server becomes unreachable mid-session, switch cleanly into offline mode
+  useEffect(() => {
+    if (isError && api.isNetworkError(error)) {
+      useOfflineStore.getState().setServerReachable(false)
+    }
+  }, [isError, error])
 
   const books = data?.books ?? []
   const pages = data?.pages ?? 1

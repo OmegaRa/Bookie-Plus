@@ -1,7 +1,10 @@
 import { useState, useEffect, useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Grid2x2, List, SlidersHorizontal, ChevronDown, X, Trash2, Tag as TagIcon, CheckSquare } from 'lucide-react'
+import { Grid2x2, List, SlidersHorizontal, ChevronDown, X, Trash2, Tag as TagIcon, CheckSquare, CloudDownload } from 'lucide-react'
 import { useStore } from '../store'
+import { useOfflineStore } from '../offline/store'
+import { isOfflineSupported } from '../offline/db'
+import { useToast } from '../contexts/toast'
 import * as api from '../api/client'
 import { Tag } from '../types'
 import SearchBar from './SearchBar'
@@ -75,7 +78,10 @@ export default function FilterBar() {
   const [manageTagsOpen, setManageTagsOpen] = useState(false)
   const [fetchingMeta, setFetchingMeta] = useState(false)
   const [fetchMetaProgress, setFetchMetaProgress] = useState<{ done: number; total: number } | null>(null)
+  const [savingOffline, setSavingOffline] = useState(false)
+  const [saveOfflineProgress, setSaveOfflineProgress] = useState<{ done: number; total: number } | null>(null)
   const qc = useQueryClient()
+  const { addToast } = useToast()
 
   const toggleMobilePanel = (panel: 'filters' | 'views') =>
     setMobilePanel(prev => (prev === panel ? null : panel))
@@ -130,6 +136,37 @@ export default function FilterBar() {
     }
   }
 
+  const handleBulkSaveOffline = async () => {
+    if (selectedBookIds.length === 0 || savingOffline) return
+    setSavingOffline(true)
+    setSaveOfflineProgress({ done: 0, total: selectedBookIds.length })
+    let saved = 0
+    let skipped = 0
+    const { downloadBook } = useOfflineStore.getState()
+    for (let i = 0; i < selectedBookIds.length; i++) {
+      const id = selectedBookIds[i]
+      try {
+        const book = await api.getBook(id)
+        if (isOfflineSupported(book)) {
+          await downloadBook(book)
+          saved++
+        } else {
+          skipped++
+        }
+      } catch {
+        skipped++
+      }
+      setSaveOfflineProgress({ done: i + 1, total: selectedBookIds.length })
+    }
+    setSavingOffline(false)
+    setSaveOfflineProgress(null)
+    if (saved > 0) {
+      addToast('success', `Saved ${saved} ${saved === 1 ? 'book' : 'books'} for offline use${skipped ? ` (${skipped} skipped)` : ''}`)
+    } else {
+      addToast('info', 'No selected books could be saved offline (supported: EPUB, PDF, audiobooks).')
+    }
+  }
+
   const handleBulkFetchMetadata = async () => {
     if (selectedBookIds.length === 0 || fetchingMeta) return
     setFetchingMeta(true)
@@ -173,6 +210,21 @@ export default function FilterBar() {
 
       {/* Right: actions */}
       <div className="flex items-center gap-1.5 flex-wrap justify-end">
+        <button
+          type="button"
+          onClick={handleBulkSaveOffline}
+          disabled={selectedBookIds.length === 0 || savingOffline}
+          className={`${btnCls} flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed`}
+          title="Save selected books for offline reading"
+        >
+          <CloudDownload size={13} />
+          <span>
+            {savingOffline && saveOfflineProgress
+              ? `Saving ${saveOfflineProgress.done}/${saveOfflineProgress.total}`
+              : 'Save Offline'}
+          </span>
+        </button>
+
         <button
           type="button"
           onClick={handleBulkFetchMetadata}

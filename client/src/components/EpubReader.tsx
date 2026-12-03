@@ -2,7 +2,8 @@ import { useState, useEffect, useRef } from 'react'
 import { Settings, X } from 'lucide-react'
 import { ReactReader, ReactReaderStyle } from 'react-reader'
 import { Book } from '../types'
-import { saveBookProgress } from '../api/client'
+import { getOfflineFile } from '../offline/db'
+import { useOfflineStore } from '../offline/store'
 
 interface EpubReaderProps {
   book: Book
@@ -10,7 +11,13 @@ interface EpubReaderProps {
 }
 
 export default function EpubReader({ book, onClose }: EpubReaderProps) {
-  const [location, setLocation] = useState<string | number>(book.progress_location || 0)
+  const [location, setLocation] = useState<string | number>(() => {
+    const offlineRec = useOfflineStore.getState().downloadedBooks[book.id]
+    if (offlineRec?.pendingProgressSync && offlineRec.book.progress_location) {
+      return offlineRec.book.progress_location
+    }
+    return book.progress_location || offlineRec?.book.progress_location || 0
+  })
   const [url, setUrl] = useState<ArrayBuffer | string | null>(null)
   const renditionRef = useRef<any>(null)
   const [showSettings, setShowSettings] = useState(false)
@@ -30,7 +37,20 @@ export default function EpubReader({ book, onClose }: EpubReaderProps) {
     let isMounted = true
     const fetchBook = async () => {
       try {
-        const res = await fetch(`/api/books/${book.id}/download`)
+        // Load from local IndexedDB first if downloaded for offline reading
+        const localBlob = await getOfflineFile(book.id).catch(() => null)
+        if (localBlob) {
+          const arrayBuffer = await localBlob.arrayBuffer()
+          if (isMounted) setUrl(arrayBuffer)
+          return
+        }
+
+        if (useOfflineStore.getState().isOffline) {
+          if (isMounted) setError("This book hasn't been downloaded for offline reading.")
+          return
+        }
+
+        const res = await fetch(`/api/books/${book.id}/download`, { credentials: 'include' })
         if (!res.ok) throw new Error('Failed to fetch EPUB')
         const blob = await res.blob()
         const arrayBuffer = await blob.arrayBuffer()
@@ -39,7 +59,7 @@ export default function EpubReader({ book, onClose }: EpubReaderProps) {
         }
       } catch (e: any) {
         console.error(e)
-        if (isMounted) setError(e.message)
+        if (isMounted) setError(e.message || 'Failed to load EPUB')
       }
     }
     fetchBook()
@@ -111,7 +131,7 @@ export default function EpubReader({ book, onClose }: EpubReaderProps) {
         }
       }
 
-      saveBookProgress(book.id, {
+      useOfflineStore.getState().saveProgress(book.id, {
         progress,
         progress_location: epubcfi,
         read_status: progress >= 0.99 ? 'finished' : 'reading'

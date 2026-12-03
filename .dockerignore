@@ -16,4 +16,7 @@ env/
 *.egg-info/
 dist/
 build/
+**/node_modules
+static/dist/
+test-data/
 README.md

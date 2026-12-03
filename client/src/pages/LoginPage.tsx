@@ -1,12 +1,14 @@
 import React, { FormEvent, useState } from 'react';
-import { BookOpen, Loader2 } from 'lucide-react';
+import { Loader2, WifiOff, RefreshCw } from 'lucide-react';
 import api from '../api/client';
+import { useOfflineStore } from '../offline/store';
 
 interface Props {
   onSuccess: () => void;
 }
 
 export default function LoginPage({ onSuccess }: Props) {
+  const isOffline = useOfflineStore(s => s.isOffline);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -38,6 +40,26 @@ export default function LoginPage({ onSuccess }: Props) {
 
         {/* Card */}
         <div className="bg-surface-card border border-line rounded-xl p-6">
+          {isOffline && (
+            <div className="mb-4 px-3 py-3 rounded-lg bg-surface-raised border border-line text-sm text-ink-muted flex flex-col gap-2">
+              <div className="flex items-center gap-2 text-ink font-medium">
+                <WifiOff className="w-4 h-4 text-accent shrink-0" />
+                <span>You&apos;re currently offline</span>
+              </div>
+              <p className="text-xs leading-relaxed">
+                Connect to your Bookie+ server once to sign in and download books for offline reading.
+              </p>
+              <button
+                type="button"
+                onClick={onSuccess}
+                className="self-start inline-flex items-center gap-1.5 text-xs font-medium text-accent hover:underline"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Retry connection
+              </button>
+            </div>
+          )}
+
           <form onSubmit={handleSubmit} noValidate>
             {/* Error */}
             {error && (

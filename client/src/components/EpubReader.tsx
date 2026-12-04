@@ -11,12 +11,12 @@ interface EpubReaderProps {
 }
 
 export default function EpubReader({ book, onClose }: EpubReaderProps) {
-  const [location, setLocation] = useState<string | number>(() => {
+  const [location, setLocation] = useState<string | number | null>(() => {
     const offlineRec = useOfflineStore.getState().downloadedBooks[book.id]
     if (offlineRec?.pendingProgressSync && offlineRec.book.progress_location) {
       return offlineRec.book.progress_location
     }
-    return book.progress_location || offlineRec?.book.progress_location || 0
+    return book.progress_location || offlineRec?.book.progress_location || null
   })
   const [url, setUrl] = useState<ArrayBuffer | string | null>(null)
   const renditionRef = useRef<any>(null)
@@ -204,6 +204,31 @@ export default function EpubReader({ book, onClose }: EpubReaderProps) {
               rendition.themes.fontSize(`${fontSize}%`);
               
               rendition.book.ready.then(() => {
+                // epub.js skips linear="no" spine items (such as Pottermore cover pages)
+                // and gives them empty next()/prev() handlers. Mark them linear and wire
+                // next()/prev() so users can flip smoothly to and from the cover page.
+                const spine: any = rendition.book.spine
+                if (spine && Array.isArray(spine.spineItems)) {
+                  for (const item of spine.spineItems) {
+                    if (!item.linear) {
+                      item.linear = true
+                      item.next = () => {
+                        for (let i = item.index + 1; i < spine.spineItems.length; i++) {
+                          const cand = spine.get(i)
+                          if (cand && cand.linear) return cand
+                        }
+                        return spine.get(item.index + 1)
+                      }
+                      item.prev = () => {
+                        for (let i = item.index - 1; i >= 0; i--) {
+                          const cand = spine.get(i)
+                          if (cand && cand.linear) return cand
+                        }
+                        return spine.get(item.index - 1)
+                      }
+                    }
+                  }
+                }
                 rendition.book.locations.generate(1600).catch((e: any) => console.error('Failed to generate locations:', e))
               })
             }}

@@ -18,6 +18,8 @@ data/covers/
 data/*.db
 data/*.db-shm
 data/*.db-wal
+data/secret_key
+data/encryption_key
 test-data/
 
 # Environment

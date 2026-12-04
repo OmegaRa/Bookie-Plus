@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Grid2x2, List, SlidersHorizontal, ChevronDown, X, Trash2, Tag as TagIcon, CheckSquare, CloudDownload } from 'lucide-react'
+import { Grid2x2, List, SlidersHorizontal, ChevronDown, X, Trash2, Tag as TagIcon, CheckSquare, CloudDownload, Sparkles } from 'lucide-react'
 import { useStore } from '../store'
 import { useOfflineStore } from '../offline/store'
 import { isOfflineSupported } from '../offline/db'
@@ -80,6 +80,8 @@ export default function FilterBar() {
   const [fetchMetaProgress, setFetchMetaProgress] = useState<{ done: number; total: number } | null>(null)
   const [savingOffline, setSavingOffline] = useState(false)
   const [saveOfflineProgress, setSaveOfflineProgress] = useState<{ done: number; total: number } | null>(null)
+  const [cleaningUp, setCleaningUp] = useState(false)
+  const [cleanupProgress, setCleanupProgress] = useState<{ done: number; total: number } | null>(null)
   const qc = useQueryClient()
   const { addToast } = useToast()
 
@@ -167,6 +169,26 @@ export default function FilterBar() {
     }
   }
 
+  const handleBulkCleanup = async () => {
+    if (selectedBookIds.length === 0 || cleaningUp) return
+    if (!window.confirm(`Clean up ${selectedBookIds.length} selected book${selectedBookIds.length !== 1 ? 's' : ''} (EPUBs only) using your saved EPUB Cleanup steps? Files are modified in place.`)) return
+    setCleaningUp(true)
+    setCleanupProgress({ done: 0, total: selectedBookIds.length })
+    try {
+      const res = await api.cleanupInBatches(selectedBookIds, (done, total) => setCleanupProgress({ done, total }))
+      qc.invalidateQueries({ queryKey: ['books'] })
+      const parts = [`${res.cleaned} cleaned`, `${res.unchanged} already clean`]
+      if (res.skipped) parts.push(`${res.skipped} skipped`)
+      if (res.errors.length) parts.push(`${res.errors.length} failed`)
+      addToast(res.errors.length ? 'info' : 'success', `EPUB cleanup: ${parts.join(', ')}.`)
+    } catch (e) {
+      addToast('error', (e as Error).message)
+    } finally {
+      setCleaningUp(false)
+      setCleanupProgress(null)
+    }
+  }
+
   const handleBulkFetchMetadata = async () => {
     if (selectedBookIds.length === 0 || fetchingMeta) return
     setFetchingMeta(true)
@@ -224,6 +246,21 @@ export default function FilterBar() {
             {savingOffline && saveOfflineProgress
               ? `Saving ${saveOfflineProgress.done}/${saveOfflineProgress.total}`
               : 'Save Offline'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleBulkCleanup}
+          disabled={selectedBookIds.length === 0 || cleaningUp}
+          className={`${btnCls} flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed`}
+          title="Run saved EPUB cleanup steps on selected EPUBs"
+        >
+          <Sparkles size={13} />
+          <span>
+            {cleaningUp && cleanupProgress
+              ? `Cleaning ${cleanupProgress.done}/${cleanupProgress.total}`
+              : 'Clean Up'}
           </span>
         </button>
 

@@ -5,14 +5,16 @@ import math
 import os
 import re
 import secrets
+import shutil
 import logging
 import stat
+import tempfile
 import time
 import urllib.request
 import urllib.error
 import zipfile
 import xml.etree.ElementTree as ET
-from datetime import timedelta, date
+from datetime import datetime, timedelta, date, timezone
 from pathlib import Path
 
 import mimetypes
@@ -273,6 +275,7 @@ def _extract_audio_metadata(path: Path) -> dict:
 from flask import (
     Flask,
     jsonify,
+    make_response,
     request,
     send_file,
     send_from_directory,
@@ -289,6 +292,7 @@ import scraper
 import covers as cover_mgr
 import mailer
 import renamer
+import epub_cleanup
 
 # Set the root logger to INFO so that INFO+ records are captured from the start.
 # logging.basicConfig() is a no-op when any handler is already registered, so
@@ -909,12 +913,19 @@ def create_app():
         # Apply renaming scheme + folder organization
         _rename_and_organize(book, dest)
 
+        # Optional EPUB cleanup on upload (runs after metadata fetch & rename)
+        if ext == "epub" and Settings.get("epub_cleanup_on_upload", "false") == "true":
+            try:
+                _cleanup_book(book)
+            except Exception as exc:
+                logger.warning("Cleanup failed for uploaded book %s: %s", book.filename, exc)
+
         return jsonify(book.to_dict()), 201
 
     @app.route("/api/books/<int:book_id>", methods=["PUT"])
     @login_required
     def update_book(book_id):
-        book = Book.query.get_or_404(book_id)
+        book = _editable_book(book_id)
         data = request.get_json(silent=True)
         if data is None:
             data = {}
@@ -948,6 +959,7 @@ def create_app():
                 _rename_and_organize(book, file_path)
             except Exception as exc:
                 logger.warning("Rename after save failed for book %s: %s", book_id, exc)
+        _write_metadata_to_file(book)
         return jsonify(book.to_dict())
 
     @app.route("/api/books/<int:book_id>", methods=["DELETE"])
@@ -999,12 +1011,119 @@ def create_app():
                 continue
             try:
                 _auto_fetch_metadata(book)
+                _write_metadata_to_file(book)
             except Exception as exc:
                 logger.warning("Bulk auto-fetch metadata failed for book %s: %s", book_id, exc)
             updated += 1
             if updated < len(ids):
                 time.sleep(1)  # be polite to metadata sources
         return jsonify({"updated": updated})
+
+    @app.route("/api/books/<int:book_id>/cleanup", methods=["POST"])
+    @login_required
+    def cleanup_book(book_id):
+        book = _editable_book(book_id)
+        if (book.file_format or "").lower() != "epub":
+            return jsonify({"error": "Cleanup only supports EPUB files"}), 400
+        try:
+            actions = _cleanup_book(book)
+        except FileNotFoundError:
+            return jsonify({"error": "File not found on disk"}), 404
+        except epub_cleanup.CleanupError as exc:
+            return jsonify({"error": str(exc)}), 422
+        except Exception as exc:
+            logger.warning("Cleanup failed for book %s: %s", book_id, exc)
+            return jsonify({"error": f"Cleanup failed: {exc}"}), 500
+        return jsonify({"actions": actions, "book": book.to_dict()})
+
+    @app.route("/api/books/bulk-cleanup", methods=["POST"])
+    @login_required
+    def bulk_cleanup_books():
+        """Clean the given EPUB books in batches."""
+        ids = _id_list(request.get_json(silent=True) or {})
+        cleaned = unchanged = skipped = 0
+        errors = []
+        for book_id in ids:
+            book = db.session.get(Book, book_id)
+            if not book or (book.file_format or "").lower() != "epub" or book.is_cleaning():
+                skipped += 1
+                continue
+            try:
+                if _cleanup_book(book):
+                    cleaned += 1
+                else:
+                    unchanged += 1
+            except Exception as exc:
+                logger.warning("Cleanup failed for book %s: %s", book_id, exc)
+                errors.append({"id": book_id, "title": book.title, "error": str(exc)})
+        return jsonify({"cleaned": cleaned, "unchanged": unchanged, "skipped": skipped, "errors": errors})
+
+    @app.route("/api/cleanup/preview", methods=["POST"])
+    @login_required
+    def cleanup_preview():
+        """Clean an uploaded EPUB without adding it to the library, and return a before/after preview."""
+        file = request.files.get("file")
+        if not file or not file.filename:
+            return jsonify({"error": "No file provided"}), 400
+        if not file.filename.lower().endswith(".epub") or not _magic_ok(file, "epub"):
+            return jsonify({"error": "Choose an EPUB file"}), 400
+        raw_steps = request.form.get("steps")
+        steps = epub_cleanup.parse_steps(raw_steps) - {"metadata"}
+        _prune_previews()
+        PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
+        token = secrets.token_urlsafe(16)
+        path = PREVIEW_DIR / f"{token}.epub"
+        file.save(str(path))
+        original = PREVIEW_DIR / f"{token}.orig.epub"
+        try:
+            shutil.copyfile(path, original)
+            before = epub_cleanup.summarize(str(path))
+            actions = epub_cleanup.clean_epub(str(path), {}, steps)
+            after = epub_cleanup.summarize(str(path))
+            diff = epub_cleanup.preview_diff(before, after)
+            rendered = _render_before_after(str(original), str(path), epub_cleanup.first_changed_page(diff))
+        except epub_cleanup.CleanupError as exc:
+            path.unlink(missing_ok=True)
+            return jsonify({"error": str(exc)}), 422
+        except Exception as exc:
+            path.unlink(missing_ok=True)
+            logger.warning("Cleanup preview failed for %s: %s", file.filename, exc)
+            return jsonify({"error": f"Could not clean this file: {exc}"}), 422
+        finally:
+            original.unlink(missing_ok=True)
+        name = secure_filename(file.filename.rsplit(".", 1)[0]) or "book"
+        (PREVIEW_DIR / f"{token}.name").write_text(f"{name}_clean.epub")
+        return jsonify({"token": token, "actions": actions, **diff, **rendered})
+
+    @app.route("/api/cleanup/sample-preview", methods=["POST"])
+    @login_required
+    def cleanup_sample_preview():
+        """Run the chosen steps on the built-in messy sample EPUB for live Settings preview."""
+        data = request.get_json(silent=True) or {}
+        steps = epub_cleanup.parse_steps(data.get("steps")) - {"metadata"}
+        with tempfile.TemporaryDirectory() as tmp:
+            original = os.path.join(tmp, "before.epub")
+            path = os.path.join(tmp, "after.epub")
+            epub_cleanup.write_sample_epub(original)
+            shutil.copyfile(original, path)
+            before = epub_cleanup.summarize(original)
+            actions = epub_cleanup.clean_epub(path, {}, steps)
+            after = epub_cleanup.summarize(path)
+            rendered = _render_before_after(original, path, epub_cleanup.SAMPLE_PAGE)
+        return jsonify({"actions": actions, **epub_cleanup.preview_diff(before, after), **rendered})
+
+    @app.route("/api/cleanup/preview/<token>", methods=["GET"])
+    @login_required
+    def cleanup_preview_download(token):
+        if not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", token):
+            abort(404)
+        path = PREVIEW_DIR / f"{token}.epub"
+        if not path.exists():
+            return jsonify({"error": "This preview has expired. Run it again."}), 404
+        name_file = PREVIEW_DIR / f"{token}.name"
+        name = name_file.read_text() if name_file.exists() else "book_clean.epub"
+        return send_file(str(path), as_attachment=True, download_name=name,
+                         mimetype="application/epub+zip")
 
     @app.route("/api/books/bulk-delete", methods=["POST"])
     @login_required
@@ -1412,6 +1531,7 @@ def create_app():
                     _rename_and_organize(book, file_path)
                 except Exception as exc:
                     logger.warning("Rename after metadata apply failed for book %s: %s", book_id, exc)
+            _write_metadata_to_file(book)
             return jsonify(book.to_dict())
         except Exception as exc:
             logger.exception("Failed to apply metadata for book %s: %s", book_id, exc)
@@ -1751,6 +1871,7 @@ def create_app():
         "smtp_tls", "smtp_sender",
         "auto_metadata", "meta_replace_missing", "apply_meta_cover",
         "apply_meta_tags", "auto_create_meta_tags",
+        "epub_cleanup_on_upload", "epub_cleanup_steps",
         "source_priority", "sources_disabled", "folder_organization",
         "rename_scheme", "rename_custom_template",
         "display_name",
@@ -1959,12 +2080,100 @@ def _rename_and_organize(book, file_path: Path):
     _db.session.commit()
 
 
+PREVIEW_DIR = DATA_DIR / "cleanup-previews"
+PREVIEW_TTL = 3600  # seconds a cleaned preview copy stays downloadable
+
+
+def _render_before_after(original: str, cleaned: str, page: str | None) -> dict:
+    if not page:
+        return {"page": None, "page_before": "", "page_after": ""}
+    return {
+        "page": page,
+        "page_before": epub_cleanup.render_page(original, page),
+        "page_after": epub_cleanup.render_page(cleaned, page),
+    }
+
+
+def _prune_previews() -> None:
+    """Delete preview copies older than PREVIEW_TTL."""
+    if not PREVIEW_DIR.exists():
+        return
+    cutoff = time.time() - PREVIEW_TTL
+    for f in PREVIEW_DIR.iterdir():
+        try:
+            if f.stat().st_mtime < cutoff:
+                f.unlink()
+        except OSError:
+            pass
+
+
+def _editable_book(book_id: int) -> Book:
+    """The book, or a 409 while an EPUB cleanup is rewriting its file."""
+    book = Book.query.get_or_404(book_id)
+    if book.is_cleaning():
+        abort(make_response(jsonify({"error": "This book is being cleaned up. Try again in a moment."}), 409))
+    return book
+
+
+def _id_list(data: dict, key: str = "ids") -> list[int]:
+    raw = data.get(key) if isinstance(data, dict) else None
+    if not isinstance(raw, list):
+        return []
+    return [i for i in raw if isinstance(i, int) and not isinstance(i, bool)]
+
+
+def _write_metadata_to_file(book: Book):
+    """Save Bookie's metadata into the EPUB file when the 'metadata' cleanup step is on."""
+    if (book.file_format or "").lower() != "epub":
+        return
+    if "metadata" not in epub_cleanup.parse_steps(Settings.get("epub_cleanup_steps")):
+        return
+    try:
+        _cleanup_book(book, steps={"metadata"})
+    except Exception as exc:
+        logger.warning("Writing metadata into %s failed: %s", book.filename, exc)
+
+
+def _cleanup_book(book: Book, locked: bool = False, steps: set[str] | None = None) -> list[str]:
+    """Run enabled EPUB cleanup steps on *book*'s file in place. Returns list of change summaries."""
+    path = get_book_path(book)
+    if not path.exists():
+        raise FileNotFoundError(path)
+    if not locked:
+        book.cleanup_started = datetime.now(timezone.utc)
+        db.session.commit()
+    try:
+        if steps is None:
+            steps = epub_cleanup.parse_steps(Settings.get("epub_cleanup_steps"))
+        actions = epub_cleanup.clean_epub(str(path), {
+            "title": book.title,
+            "author": book.author,
+            "publisher": book.publisher,
+            "language": book.language,
+            "description": book.description,
+            "published_date": book.published_date,
+            "isbn": book.isbn,
+            "isbn13": book.isbn13,
+            "series": book.series,
+            "series_order": book.series_order,
+        }, steps)
+        if actions:
+            book.file_size = path.stat().st_size
+            logger.info("Cleaned %s: %s", book.filename, "; ".join(actions))
+    finally:
+        if not locked:
+            book.cleanup_started = None
+        db.session.commit()
+    return actions
+
+
 def _migrate_db(app):
     """Add columns introduced in newer schema versions to existing databases."""
     from sqlalchemy import text
     migrations = [
         "ALTER TABLE books ADD COLUMN series TEXT",
         "ALTER TABLE books ADD COLUMN series_order REAL",
+        "ALTER TABLE books ADD COLUMN cleanup_started DATETIME",
         "CREATE TABLE IF NOT EXISTS tags (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE)",
         "CREATE TABLE IF NOT EXISTS book_tags (id INTEGER PRIMARY KEY AUTOINCREMENT, book_id INTEGER REFERENCES books(id), tag_id INTEGER REFERENCES tags(id), UNIQUE(book_id, tag_id))",
         "CREATE INDEX IF NOT EXISTS ix_books_language ON books (language)",

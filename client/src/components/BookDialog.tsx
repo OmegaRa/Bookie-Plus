@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { BookOpen, Trash2, Save, Image, ChevronDown, Check, AlertCircle, X, CloudDownload, CheckCircle2 } from 'lucide-react'
+import { BookOpen, Trash2, Save, Image, ChevronDown, Check, AlertCircle, X, CloudDownload, CheckCircle2, Sparkles } from 'lucide-react'
 import * as api from '../api/client'
 import { Book, Tag, MetaResult } from '../types'
 import { useOfflineStore } from '../offline/store'
@@ -292,6 +292,20 @@ export default function BookDialog({ bookId, onClose, onDelete }: BookDialogProp
     },
   })
 
+  const cleanupMutation = useMutation({
+    mutationFn: () => api.cleanupBook(bookId),
+    onSuccess: ({ actions, book: updated }) => {
+      qc.setQueryData(['book', bookId], updated)
+      qc.invalidateQueries({ queryKey: ['books'] })
+      if (actions.length > 0) {
+        addToast('success', actions.join(' · '))
+      } else {
+        addToast('info', 'EPUB is already clean — no changes needed.')
+      }
+    },
+    onError: (e: Error) => addToast('error', e.message),
+  })
+
   const handleDelete = () => {
     if (!confirmDelete) { setConfirmDelete(true); return }
     deleteMutation.mutate()
@@ -362,6 +376,18 @@ export default function BookDialog({ bookId, onClose, onDelete }: BookDialogProp
             className="px-3 py-2 rounded text-sm font-medium text-ink border border-accent bg-accent/10 hover:bg-accent/20 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             Listen
+          </button>
+        )}
+        {book?.file_format?.toLowerCase() === 'epub' && (
+          <button
+            type="button"
+            onClick={() => cleanupMutation.mutate()}
+            disabled={cleanupMutation.isPending || isSaving}
+            title="Run enabled EPUB cleanup steps on this file"
+            className="flex items-center gap-1.5 px-3 py-2 rounded text-sm font-medium text-ink border border-line hover:bg-surface-raised transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+          >
+            {cleanupMutation.isPending ? <Spinner size={14} /> : <Sparkles size={14} className="text-accent" />}
+            {cleanupMutation.isPending ? 'Cleaning…' : 'Clean Up'}
           </button>
         )}
         <button

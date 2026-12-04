@@ -1,12 +1,12 @@
 import { useState, useEffect, useRef } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Save, Plus, Trash2, Loader2, AlertCircle, Key, Mail, RefreshCw, Download } from 'lucide-react'
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { Save, Plus, Trash2, Loader2, AlertCircle, Key, Mail, RefreshCw, Download, Upload } from 'lucide-react'
 import { useToast } from '../contexts/toast'
 import * as api from '../api/client'
 import type { EmailAddress, Stats } from '../types'
 
-type Tab = 'library' | 'metadata' | 'email' | 'account' | 'logs'
-const VALID_TABS: Tab[] = ['library', 'metadata', 'email', 'account', 'logs']
+type Tab = 'library' | 'metadata' | 'cleanup' | 'email' | 'account' | 'logs'
+const VALID_TABS: Tab[] = ['library', 'metadata', 'cleanup', 'email', 'account', 'logs']
 const DEFAULT_TAB: Tab = 'library'
 
 function getHashTab(): Tab {
@@ -35,13 +35,14 @@ export default function SettingsPage() {
   const tabs: { id: Tab; label: string }[] = [
     { id: 'library',  label: 'Library' },
     { id: 'metadata', label: 'Metadata' },
+    { id: 'cleanup',  label: 'EPUB Cleanup' },
     { id: 'email',    label: 'Email / SMTP' },
     { id: 'account',  label: 'Account' },
     { id: 'logs',     label: 'Logs' },
   ]
 
   return (
-    <div className="max-w-3xl mx-auto px-4 py-8">
+    <div className={`${tab === 'cleanup' ? 'max-w-5xl' : 'max-w-3xl'} mx-auto px-4 py-8`}>
       <h1 className="text-lg font-semibold text-ink mb-6">Settings</h1>
 
       {/* Tab bar — dropdown on mobile, pill row on desktop */}
@@ -72,6 +73,7 @@ export default function SettingsPage() {
 
       {tab === 'library'  && <LibraryTab />}
       {tab === 'metadata' && <MetadataTab />}
+      {tab === 'cleanup'  && <CleanupTab />}
       {tab === 'email'    && <EmailTab />}
       {tab === 'account'  && <AccountTab />}
       {tab === 'logs'     && <LogsTab />}
@@ -586,6 +588,362 @@ function MetadataTab() {
           Save
         </button>
       </section>
+    </div>
+  )
+}
+
+// ── EPUB Cleanup Tab ──────────────────────────────────────────────────────────
+
+const CLEANUP_STEPS: { id: string; label: string; description: string }[] = [
+  { id: 'metadata',      label: 'Write metadata into the file', description: 'Title, author, series and ISBN, so e-readers match Bookie+. Also runs when you edit a book' },
+  { id: 'distributor',   label: 'Remove distributor pages',     description: "ePubLibre, Anna's Archive and similar pages and logos" },
+  { id: 'junk',          label: 'Remove conversion leftovers',  description: 'Empty Calibre anchors, page-break divs, word joiners and tool tags' },
+  { id: 'headings',      label: 'Fix chapter headings',         description: 'Turn a styled first line like "Chapter 3" or "IV" into a real heading' },
+  { id: 'heading_style', label: 'Style chapter headings',       description: 'Small "CHAPTER" label over the number, title below. Titles and contents follow' },
+  { id: 'titles',        label: 'Fill empty page titles',       description: 'Give each page a title from its heading' },
+  { id: 'toc',           label: 'Rebuild missing contents',     description: 'Rebuild an empty or one-entry table of contents from the headings' },
+  { id: 'toc_case',      label: 'Fix all-caps contents',        description: '"CHAPTER ONE: THE WRONG DOOR" becomes "Chapter One: The Wrong Door"' },
+]
+
+function useDebounced<T>(value: T, ms: number): T {
+  const [debounced, setDebounced] = useState(value)
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(value), ms)
+    return () => clearTimeout(t)
+  }, [value, ms])
+  return debounced
+}
+
+function CleanupTab() {
+  const { addToast } = useToast()
+  const qc = useQueryClient()
+  const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: api.getSettings })
+  const { data: stats } = useQuery<Stats>({ queryKey: ['stats'], queryFn: api.getStats })
+
+  const [onUpload, setOnUpload] = useState(false)
+  const [steps, setSteps] = useState<Set<string>>(new Set(CLEANUP_STEPS.map(s => s.id)))
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
+  const [result, setResult] = useState<api.BulkCleanupResult | null>(null)
+
+  useEffect(() => {
+    if (settings) {
+      setOnUpload(settings.epub_cleanup_on_upload === 'true')
+      const raw = settings.epub_cleanup_steps
+      if (typeof raw === 'string') {
+        setSteps(new Set(raw.split(',').filter(Boolean)))
+      }
+    }
+  }, [settings])
+
+  const saveMutation = useMutation({
+    mutationFn: () => api.saveSettings({
+      epub_cleanup_on_upload: onUpload ? 'true' : 'false',
+      epub_cleanup_steps: CLEANUP_STEPS.map(s => s.id).filter(id => steps.has(id)).join(','),
+    }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['settings'] }); addToast('success', 'Saved') },
+    onError: (e: Error) => addToast('error', e.message),
+  })
+
+  function toggleStep(id: string) {
+    setSteps(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n })
+  }
+
+  async function cleanLibrary() {
+    const epubCount = stats?.formats?.epub ?? 0
+    if (!window.confirm(`Clean up ${epubCount ? `all ${epubCount} EPUB files` : 'every EPUB'} in the library with the saved steps? Files are changed in place.`)) return
+    setResult(null)
+    try {
+      const { ids } = await api.getBookIds({ format: 'epub' })
+      setProgress({ done: 0, total: ids.length })
+      const res = await api.cleanupInBatches(ids, (done, total) => setProgress({ done, total }))
+      setResult(res)
+      qc.invalidateQueries({ queryKey: ['books'] })
+      qc.invalidateQueries({ queryKey: ['stats'] })
+    } catch (e) {
+      addToast('error', (e as Error).message)
+    } finally {
+      setProgress(null)
+    }
+  }
+
+  const savedStepsStr =
+    typeof settings?.epub_cleanup_steps === 'string'
+      ? settings.epub_cleanup_steps
+      : CLEANUP_STEPS.map(s => s.id).join(',')
+  const currentStepsStr = CLEANUP_STEPS.map(s => s.id).filter(id => steps.has(id)).join(',')
+  const dirty = !!settings && (
+    (settings.epub_cleanup_on_upload === 'true') !== onUpload ||
+    savedStepsStr !== currentStepsStr
+  )
+
+  const checkbox = 'accent-accent w-4 h-4 mt-0.5 shrink-0'
+
+  return (
+    <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[22rem_minmax(0,1fr)] lg:items-start">
+      <div className="contents lg:flex lg:flex-col lg:gap-4">
+        <section className="card p-4 space-y-4">
+          <label className="flex items-start gap-3 cursor-pointer">
+            <input type="checkbox" checked={onUpload} onChange={e => setOnUpload(e.target.checked)} className={checkbox} />
+            <div>
+              <p className="text-sm font-medium text-ink">Clean up EPUBs on upload</p>
+              <p className="text-xs text-ink-muted leading-snug">Runs after the book&apos;s metadata is fetched</p>
+            </div>
+          </label>
+
+          <div className="border-t border-line pt-4 space-y-3">
+            <div>
+              <h2 className="text-sm font-semibold text-ink">Steps</h2>
+              <p className="text-xs text-ink-muted leading-snug">The story text is never changed.</p>
+            </div>
+            {CLEANUP_STEPS.map(step => (
+              <label key={step.id} className="flex items-start gap-3 cursor-pointer">
+                <input type="checkbox" checked={steps.has(step.id)} onChange={() => toggleStep(step.id)} className={checkbox} />
+                <div>
+                  <p className="text-sm text-ink leading-snug">{step.label}</p>
+                  <p className="text-xs text-ink-muted leading-snug">{step.description}</p>
+                </div>
+              </label>
+            ))}
+          </div>
+
+          <button className="btn-primary w-full justify-center" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending || !dirty}>
+            {saveMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            {dirty ? 'Save' : 'Saved'}
+          </button>
+        </section>
+
+        <section className="card p-4 space-y-3 order-last lg:order-none">
+          <div>
+            <h2 className="text-sm font-semibold text-ink">Clean Up Library</h2>
+            <p className="text-xs text-ink-muted leading-snug mt-0.5">
+              Run the saved steps on every EPUB in the library. To clean only some, select them in the library and choose Clean Up.
+            </p>
+          </div>
+          {dirty && <p className="text-xs text-accent">Save your changes first — this uses the saved steps.</p>}
+          <button className="btn-outline text-sm w-full justify-center" onClick={cleanLibrary} disabled={progress !== null || steps.size === 0}>
+            {progress ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+            {progress ? `Cleaning ${progress.done}/${progress.total}…` : 'Clean Up All EPUBs'}
+          </button>
+          {result && (
+            <div className="text-sm text-ink-muted space-y-1">
+              <p>Done. {result.cleaned} cleaned, {result.unchanged} already clean{result.errors.length ? `, ${result.errors.length} failed` : ''}.</p>
+              {result.errors.length > 0 && (
+                <div className="max-h-48 overflow-y-auto space-y-1 text-xs font-mono">
+                  {result.errors.map(e => <div key={e.id} className="text-danger">{e.title ?? `Book ${e.id}`}: {e.error}</div>)}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      </div>
+
+      <div className="lg:sticky lg:top-16">
+        <CleanupPreviewCard steps={CLEANUP_STEPS.map(s => s.id).filter(id => steps.has(id))} />
+      </div>
+    </div>
+  )
+}
+
+function CleanupPreviewCard({ steps }: { steps: string[] }) {
+  const { addToast } = useToast()
+  const inputRef = useRef<HTMLInputElement>(null)
+  const [mode, setMode] = useState<'sample' | 'file'>('sample')
+  const [fileName, setFileName] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [filePreview, setFilePreview] = useState<api.CleanupPreview | null>(null)
+
+  const stepKey = useDebounced(steps.join(','), 250)
+  const sample = useQuery({
+    queryKey: ['cleanupSample', stepKey],
+    queryFn: () => api.previewCleanupSample(stepKey ? stepKey.split(',') : []),
+    enabled: mode === 'sample',
+    placeholderData: keepPreviousData,
+    staleTime: Infinity,
+  })
+
+  async function run(file: File) {
+    setFileName(file.name)
+    setBusy(true)
+    setFilePreview(null)
+    try {
+      setFilePreview(await api.previewCleanup(file, steps))
+    } catch (e) {
+      addToast('error', (e as Error).message)
+    } finally {
+      setBusy(false)
+      if (inputRef.current) inputRef.current.value = ''
+    }
+  }
+
+  const preview = mode === 'sample' ? sample.data ?? null : filePreview
+  const updating = (mode === 'sample' && (sample.isFetching || stepKey !== steps.join(','))) || busy
+
+  return (
+    <section className="card p-4 space-y-4">
+      <div className="flex items-center gap-3">
+        <h2 className="text-sm font-semibold text-ink">Preview</h2>
+        {updating && <Loader2 className="w-3.5 h-3.5 animate-spin text-ink-muted" />}
+        <div className="ml-auto flex shrink-0 rounded-lg border border-line overflow-hidden text-xs">
+          {(['sample', 'file'] as const).map(m => (
+            <button key={m} onClick={() => setMode(m)} aria-pressed={mode === m}
+              className={`px-2.5 py-1 ${mode === m ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'}`}>
+              {m === 'sample' ? 'Sample book' : 'Your EPUB'}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {mode === 'file' && (
+        <div className="flex flex-wrap items-center gap-2">
+          <input ref={inputRef} type="file" accept=".epub,application/epub+zip" className="hidden"
+            onChange={e => { const f = e.target.files?.[0]; if (f) run(f) }} />
+          <button className="btn-outline text-sm" onClick={() => inputRef.current?.click()} disabled={busy || steps.length === 0}>
+            <Upload className="w-3.5 h-3.5" />
+            {busy ? 'Cleaning…' : fileName ? 'Choose another' : 'Choose EPUB'}
+          </button>
+          {fileName && <span className="text-xs text-ink-muted truncate min-w-0 flex-1">{fileName}</span>}
+          {filePreview?.token && (
+            <a className="btn-primary text-sm" href={api.cleanupPreviewDownloadUrl(filePreview.token)}>
+              <Download className="w-3.5 h-3.5" />
+              Download
+            </a>
+          )}
+          {!fileName && (
+            <p className="w-full text-xs text-ink-muted">Nothing is added to the library. Writing metadata is skipped.</p>
+          )}
+        </div>
+      )}
+
+      {mode === 'sample' && sample.isError && (
+        <p className="text-sm text-danger">Could not load the sample: {(sample.error as Error).message}</p>
+      )}
+      {preview && <CleanupPreviewResult preview={preview} />}
+    </section>
+  )
+}
+
+function PageFrame({ label, html }: { label: string; html: string }) {
+  return (
+    <figure className="min-w-0">
+      <figcaption className="text-[11px] font-medium uppercase tracking-wider text-ink-muted mb-1.5">{label}</figcaption>
+      {html ? (
+        <iframe title={`${label} page`} sandbox="" srcDoc={html}
+          className="block w-full aspect-[3/4] max-h-[26rem] rounded-md border border-line bg-white shadow-sm" />
+      ) : (
+        <div className="aspect-[3/4] max-h-[26rem] rounded-md border border-dashed border-line flex items-center justify-center text-xs text-ink-faint">
+          Page removed
+        </div>
+      )}
+    </figure>
+  )
+}
+
+type DetailTab = 'changes' | 'pages' | 'toc'
+
+function CleanupPreviewResult({ preview }: { preview: api.CleanupPreview }) {
+  const [tab, setTab] = useState<DetailTab>('changes')
+  const pageName = (p: string) => p.split('/').pop() ?? p
+  const tocRows = Math.max(preview.toc_before.length, preview.toc_after.length)
+  const tocChanges = Array.from({ length: tocRows }, (_, i) => (preview.toc_before[i] ?? '') !== (preview.toc_after[i] ?? '')).filter(Boolean).length
+
+  const tabs: { id: DetailTab; label: string; count: number }[] = [
+    { id: 'changes', label: 'Changes', count: preview.actions.length },
+    { id: 'pages', label: 'Headings', count: preview.pages.length },
+    { id: 'toc', label: 'Contents', count: tocChanges },
+  ]
+
+  return (
+    <div className="space-y-4">
+      {preview.page ? (
+        <div className="grid grid-cols-2 gap-3">
+          <PageFrame label="Before" html={preview.page_before} />
+          <PageFrame label="After" html={preview.page_after} />
+        </div>
+      ) : (
+        <p className="text-sm text-ink-muted">No page changes to show with these steps.</p>
+      )}
+
+      <div>
+        <div className="flex gap-4 border-b border-line text-xs" role="tablist">
+          {tabs.map(t => (
+            <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}
+              className={`-mb-px pb-2 border-b-2 transition-colors ${tab === t.id ? 'border-accent text-ink font-medium' : 'border-transparent text-ink-muted hover:text-ink'}`}>
+              {t.label}
+              <span className="ml-1.5 rounded-full bg-surface-raised px-1.5 py-0.5 text-[10px] text-ink-muted">{t.count}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="pt-3 max-h-72 overflow-y-auto">
+          {tab === 'changes' && (
+            preview.actions.length === 0 ? (
+              <p className="text-xs text-ink-muted">Nothing to change with these steps.</p>
+            ) : (
+              <ul className="text-xs text-ink space-y-1.5">
+                {preview.actions.map(a => (
+                  <li key={a} className="flex items-start gap-2">
+                    <span className="mt-1.5 w-1 h-1 rounded-full bg-accent shrink-0" />{a}
+                  </li>
+                ))}
+                {preview.removed_files.length > 0 && (
+                  <li className="text-ink-muted pt-1">Removed: <span className="font-mono">{preview.removed_files.map(pageName).join(', ')}</span></li>
+                )}
+                {preview.added_files.length > 0 && (
+                  <li className="text-ink-muted">Added: <span className="font-mono">{preview.added_files.map(pageName).join(', ')}</span></li>
+                )}
+              </ul>
+            )
+          )}
+
+          {tab === 'pages' && (
+            preview.pages.length === 0 ? (
+              <p className="text-xs text-ink-muted">No headings or page titles change.</p>
+            ) : (
+              <BeforeAfterRows rows={preview.pages.map(p => ({
+                key: p.page,
+                before: p.before.heading || '(no heading)',
+                after: p.after ? p.after.heading || '(no heading)' : null,
+                note: p.after && p.after.title !== p.before.title ? `Title: ${p.after.title || 'empty'}` : undefined,
+              }))} />
+            )
+          )}
+
+          {tab === 'toc' && (
+            tocRows === 0 ? (
+              <p className="text-xs text-ink-muted">This book has no table of contents.</p>
+            ) : (
+              <BeforeAfterRows rows={Array.from({ length: tocRows }, (_, i) => ({
+                key: String(i),
+                before: preview.toc_before[i] ?? '',
+                after: preview.toc_after[i] ?? '',
+              }))} />
+            )
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function BeforeAfterRows({ rows }: { rows: { key: string; before: string; after: string | null; note?: string }[] }) {
+  return (
+    <div className="text-xs divide-y divide-line">
+      {rows.map(r => {
+        const changed = r.after !== r.before
+        return (
+          <div key={r.key} className="grid grid-cols-2 gap-3 py-1.5">
+            <p className="text-ink-muted break-words">{r.before}</p>
+            <div className="break-words">
+              {r.after === null ? (
+                <span className="text-danger italic">Removed</span>
+              ) : (
+                <p className={changed ? 'text-ink font-medium' : 'text-ink-muted'}>{r.after}</p>
+              )}
+              {r.note && <p className="text-[11px] text-ink-faint mt-0.5">{r.note}</p>}
+            </div>
+          </div>
+        )
+      })}
     </div>
   )
 }

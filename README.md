@@ -22,15 +22,23 @@ I have added the ability to host audiobooks, and the ability to listen to audiob
   - Ebooks/Documents: EPUB, PDF, MOBI, AZW, AZW3, FB2, DJVU, CBZ, CBR, and TXT
   - Audiobooks: MP3, M4B, M4A, AAC, FLAC, OGG, WMA, and OPUS
 - Automatic metadata fetching from Open Library, Apple Books, and Goodreads (with resilient individual entry parsing)
+  - **Auto Genre Tagging**: Extracts and normalizes up to 3 clean genre tags per book (e.g. Horror, Fantasy, Sci-Fi, Reference), matching your existing tags or auto-creating new ones (configurable in **Settings → Metadata**)
+  - **Series & Book Number Detection**: Automatically detects series names and book numbers (including decimals like `#2.5`) and cross-enriches results across sources
+- **EPUB Cleanup**: Tidy EPUB files in place on upload, per book, or across the library—writes Bookie+ metadata into the OPF, removes distributor pages and Calibre/Sigil leftovers, promotes and styles chapter headings, fills empty page titles, rebuilds missing tables of contents, and fixes all-caps TOC entries using the book's own casing (configurable with a live before/after preview in **Settings → EPUB Cleanup**)
 - Cover extraction, search, and direct embedding into EPUB files
 - Series tracking and tagging (think shelves, minus the complexity)
 - **Sort by Book Type**: Easily sort library views by format/type (Ebooks vs. Audiobooks)
 - **Clean Author Names**: Bulk-format author metadata written as `Lastname, Firstname` to `Firstname Lastname` with automatic file re-organization on disk
 
-**Organization & Reading**
+**Organization, Reading & Offline Support**
 - Configurable file rename schemes and folder structures, plus a button to open the book.
-- **Embedded Ebook Reader**: Support reading EPUB and PDF files directly from the browser (fully offline-ready with local PDF.js worker)
+- **Embedded Ebook Reader**: Read EPUB and PDF files directly in the browser (fully offline-ready with precached PDF.js worker)
 - **Audiobook Player**: Integrated playback controls with track seeking, chapter markers (always visible/greyed out if unavailable), and adjustable playback speeds (0.5x to 2.5x)
+- **Offline PWA & On-Device Downloads**:
+  - Open Bookie+ even when offline or away from your server via a build-time precached Service Worker (requires HTTPS on mobile browsers)
+  - Save EPUBs, PDFs, and audiobooks (with covers and chapters) directly to your device for offline reading/listening—individually or in bulk
+  - **Offline Library & Storage Manager**: Track space used on your device, sort by largest files first, and remove individual or all downloaded copies to free up space without affecting your server library
+  - **Automatic Progress Sync**: Reading and listening progress made offline is queued locally and synced back to your server once reconnected
 
 <img width="788" height="521" alt="ebook detail" src="docs/screenshots/ebook_detail_dark.png" />
 

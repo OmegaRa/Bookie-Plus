@@ -1,5 +1,5 @@
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from flask_sqlalchemy import SQLAlchemy
 
 db = SQLAlchemy()
@@ -92,6 +92,9 @@ class Book(db.Model):
     progress = db.Column(db.Float, default=0.0, nullable=False, server_default="0.0")
     progress_location = db.Column(db.Text, nullable=True)
 
+    # EPUB cleanup lock timestamp
+    cleanup_started = db.Column(db.DateTime, nullable=True)
+
     # Timestamps
     date_added = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
     date_modified = db.Column(
@@ -116,6 +119,15 @@ class Book(db.Model):
         super().__init__()
         for k, v in kwargs.items():
             setattr(self, k, v)
+
+    def is_cleaning(self) -> bool:
+        """Return True while an EPUB cleanup is actively rewriting this book's file."""
+        if not self.cleanup_started:
+            return False
+        started = self.cleanup_started
+        if started.tzinfo is None:
+            started = started.replace(tzinfo=timezone.utc)
+        return datetime.now(timezone.utc) - started < timedelta(minutes=10)
 
     def to_dict(self):
         return {
@@ -144,6 +156,7 @@ class Book(db.Model):
             "read_status": self.read_status,
             "progress": self.progress,
             "progress_location": self.progress_location,
+            "cleaning": self.is_cleaning(),
             "date_added": self.date_added.isoformat() if self.date_added else None,
             "date_modified": self.date_modified.isoformat() if self.date_modified else None,
             "tags": [bt.tag.name for bt in self.book_tags],

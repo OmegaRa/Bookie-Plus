@@ -514,6 +514,96 @@ export function saveBookProgress(id: number, data: { progress: number; progress_
   })
 }
 
+// ─── EPUB Cleanup ─────────────────────────────────────────────────────────────
+
+export interface BulkCleanupResult {
+  cleaned: number
+  unchanged: number
+  skipped: number
+  errors: { id: number; title: string | null; error: string }[]
+}
+
+export interface CleanupPreviewPageDiff {
+  page: string
+  before: { title: string; heading: string }
+  after: { title: string; heading: string } | null
+}
+
+export interface CleanupPreview {
+  token?: string
+  actions: string[]
+  pages: CleanupPreviewPageDiff[]
+  toc_before: string[]
+  toc_after: string[]
+  removed_files: string[]
+  added_files: string[]
+  page: string | null
+  page_before: string
+  page_after: string
+}
+
+export function cleanupBook(bookId: number): Promise<{ actions: string[]; book: Book }> {
+  return api<{ actions: string[]; book: Book }>(`/api/books/${bookId}/cleanup`, {
+    method: 'POST',
+  })
+}
+
+export function bulkCleanupBooks(ids: number[]): Promise<BulkCleanupResult> {
+  return api<BulkCleanupResult>('/api/books/bulk-cleanup', {
+    method: 'POST',
+    body: JSON.stringify({ ids }),
+  })
+}
+
+export async function cleanupInBatches(
+  ids: number[],
+  onProgress?: (done: number, total: number) => void,
+  batchSize = 10,
+): Promise<BulkCleanupResult> {
+  const aggregate: BulkCleanupResult = { cleaned: 0, unchanged: 0, skipped: 0, errors: [] }
+  for (let i = 0; i < ids.length; i += batchSize) {
+    const batch = ids.slice(i, i + batchSize)
+    const res = await bulkCleanupBooks(batch)
+    aggregate.cleaned += res.cleaned
+    aggregate.unchanged += res.unchanged
+    aggregate.skipped += res.skipped
+    aggregate.errors.push(...res.errors)
+    onProgress?.(Math.min(ids.length, i + batch.length), ids.length)
+  }
+  return aggregate
+}
+
+export function previewCleanupSample(steps: string[]): Promise<CleanupPreview> {
+  return api<CleanupPreview>('/api/cleanup/sample-preview', {
+    method: 'POST',
+    body: JSON.stringify({ steps: steps.join(',') }),
+  })
+}
+
+export async function previewCleanup(file: File, steps: string[]): Promise<CleanupPreview> {
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('steps', steps.join(','))
+  const r = await fetch('/api/cleanup/preview', {
+    method: 'POST',
+    credentials: 'include',
+    body: formData,
+  })
+  if (r.status === 401) {
+    window.location.reload()
+    return new Promise<never>(() => {})
+  }
+  if (!r.ok) {
+    const body = await r.json().catch(() => ({}))
+    throw new Error((body as { error?: string }).error ?? `Preview failed (HTTP ${r.status})`)
+  }
+  return r.json() as Promise<CleanupPreview>
+}
+
+export function cleanupPreviewDownloadUrl(token: string): string {
+  return `/api/cleanup/preview/${encodeURIComponent(token)}`
+}
+
 // ─── Default export (namespace object) ───────────────────────────────────────
 
 export default {
@@ -587,4 +677,11 @@ export default {
   setDefaultEmailAddress,
   sendBook,
   saveBookProgress,
+  // EPUB Cleanup
+  cleanupBook,
+  bulkCleanupBooks,
+  cleanupInBatches,
+  previewCleanupSample,
+  previewCleanup,
+  cleanupPreviewDownloadUrl,
 }

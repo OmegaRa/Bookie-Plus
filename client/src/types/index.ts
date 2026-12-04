@@ -122,6 +122,10 @@ export interface MetaResult {
   isbn13: string | null
   publisher: string | null
   cover_url: string | null
+  categories?: string | null
+  genres?: string[]
+  series?: string | null
+  series_order?: number | null
   source: string
 }
 

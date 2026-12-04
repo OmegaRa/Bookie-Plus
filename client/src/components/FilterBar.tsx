@@ -181,6 +181,8 @@ export default function FilterBar() {
     setFetchingMeta(false)
     setFetchMetaProgress(null)
     qc.invalidateQueries({ queryKey: ['books'] })
+    qc.invalidateQueries({ queryKey: ['tags'] })
+    qc.invalidateQueries({ queryKey: ['series'] })
   }
 
   const handleSelectAllLibrary = async () => {

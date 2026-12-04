@@ -1437,7 +1437,21 @@ def create_app():
         disabled = {s.strip() for s in disabled_raw.split(",") if s.strip()}
         sources = [s for s in requested if s not in disabled]
 
-        return jsonify(scraper.search_all_sources(query, sources=sources))
+        results = scraper.search_all_sources(query, sources=sources)
+
+        # Re-normalize genres against the user's existing tags & auto-create setting
+        existing_tags = [t.name for t in Tag.query.all()]
+        only_existing = Settings.get("auto_create_meta_tags", "true") == "false"
+        for item in results:
+            raw = item.get("categories") or item.get("genres")
+            item["genres"] = scraper.normalize_genres(
+                raw,
+                existing_tags=existing_tags,
+                max_tags=3,
+                only_existing=only_existing,
+            )
+
+        return jsonify(results)
 
     @app.route("/api/metadata/sources", methods=["GET"])
     @login_required
@@ -1595,7 +1609,7 @@ def create_app():
         name = (data.get("name") or "").strip()
         if not name:
             return jsonify({"error": "Tag name required"}), 400
-        tag = Tag.query.filter_by(name=name).first()
+        tag = Tag.query.filter(db.func.lower(Tag.name) == name.lower()).first()
         if not tag:
             tag = Tag(name=name)
             db.session.add(tag)
@@ -1736,6 +1750,7 @@ def create_app():
         "smtp_host", "smtp_port", "smtp_user", "smtp_password",
         "smtp_tls", "smtp_sender",
         "auto_metadata", "meta_replace_missing", "apply_meta_cover",
+        "apply_meta_tags", "auto_create_meta_tags",
         "source_priority", "sources_disabled", "folder_organization",
         "rename_scheme", "rename_custom_template",
         "display_name",
@@ -2073,6 +2088,31 @@ def _apply_metadata(book: Book, meta: dict, replace_missing_only: bool = None):
                 cf = cover_mgr.save_cover(book.id, data)
                 if cf:
                     book.cover_filename = cf
+
+    # Auto-apply genre tags from metadata categories/genres (non-destructive)
+    if Settings.get("apply_meta_tags", "true") != "false":
+        raw_cats = meta.get("categories") or meta.get("genres")
+        if raw_cats:
+            auto_create = Settings.get("auto_create_meta_tags", "true") != "false"
+            existing_tags = Tag.query.all()
+            existing_by_lower = {t.name.lower(): t for t in existing_tags}
+            resolved_names = scraper.normalize_genres(
+                raw_cats,
+                existing_tags=[t.name for t in existing_tags],
+                max_tags=3,
+                only_existing=not auto_create,
+            )
+            for tag_name in resolved_names:
+                tag_obj = existing_by_lower.get(tag_name.lower())
+                if not tag_obj and auto_create:
+                    tag_obj = Tag(name=tag_name)
+                    db.session.add(tag_obj)
+                    db.session.flush()
+                    existing_by_lower[tag_name.lower()] = tag_obj
+                if tag_obj:
+                    if not BookTag.query.filter_by(book_id=book.id, tag_id=tag_obj.id).first():
+                        db.session.add(BookTag(book_id=book.id, tag_id=tag_obj.id))
+
     db.session.commit()
 
 

@@ -120,6 +120,23 @@ export default function MetaDialog({ bookTitle, bookAuthor, onClose, onApplied }
                     {result.publisher && <span className="text-ink-faint text-xs truncate">{result.publisher}</span>}
                     {result.isbn13 && <span className="text-ink-faint text-xs font-mono">{result.isbn13}</span>}
                   </div>
+                  {(result.series || (result.genres && result.genres.length > 0)) && (
+                    <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                      {result.series && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-surface-high text-ink border border-line-strong">
+                          {result.series}{result.series_order != null ? ` #${result.series_order}` : ''}
+                        </span>
+                      )}
+                      {result.genres?.map(genre => (
+                        <span
+                          key={genre}
+                          className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-accent/15 text-accent border border-accent/25"
+                        >
+                          {genre}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </button>
             ))}
@@ -169,6 +186,23 @@ export default function MetaDialog({ bookTitle, bookAuthor, onClose, onApplied }
                 {previewResult.publisher && <span>{previewResult.publisher}</span>}
                 {previewResult.isbn13 && <span className="font-mono">{previewResult.isbn13}</span>}
               </div>
+              {(previewResult.series || (previewResult.genres && previewResult.genres.length > 0)) && (
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {previewResult.series && (
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-surface-high text-ink border border-line-strong">
+                      {previewResult.series}{previewResult.series_order != null ? ` #${previewResult.series_order}` : ''}
+                    </span>
+                  )}
+                  {previewResult.genres?.map(genre => (
+                    <span
+                      key={genre}
+                      className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-accent/15 text-accent border border-accent/25"
+                    >
+                      {genre}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>

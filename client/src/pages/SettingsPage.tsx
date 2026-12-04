@@ -446,6 +446,8 @@ function MetadataTab() {
   const [autoMetadata, setAutoMetadata] = useState(false)
   const [metaReplaceMissing, setMetaReplaceMissing] = useState(true)
   const [applyMetaCover, setApplyMetaCover] = useState(true)
+  const [applyMetaTags, setApplyMetaTags] = useState(true)
+  const [autoCreateMetaTags, setAutoCreateMetaTags] = useState(true)
   const [priority, setPriority] = useState<string[]>([])
   const [disabled, setDisabled] = useState<Set<string>>(new Set())
   const dragSrc = useRef<number | null>(null)
@@ -455,6 +457,8 @@ function MetadataTab() {
       setAutoMetadata((settings.auto_metadata ?? 'false') === 'true')
       setMetaReplaceMissing((settings.meta_replace_missing ?? 'true') === 'true')
       setApplyMetaCover((settings.apply_meta_cover ?? 'true') !== 'false')
+      setApplyMetaTags((settings.apply_meta_tags ?? 'true') !== 'false')
+      setAutoCreateMetaTags((settings.auto_create_meta_tags ?? 'true') !== 'false')
     }
   }, [settings])
 
@@ -470,7 +474,13 @@ function MetadataTab() {
   }, [srcData])
 
   const saveSettingsMutation = useMutation({
-    mutationFn: () => api.saveSettings({ auto_metadata: autoMetadata ? 'true' : 'false', meta_replace_missing: metaReplaceMissing ? 'true' : 'false', apply_meta_cover: applyMetaCover ? 'true' : 'false' }),
+    mutationFn: () => api.saveSettings({
+      auto_metadata: autoMetadata ? 'true' : 'false',
+      meta_replace_missing: metaReplaceMissing ? 'true' : 'false',
+      apply_meta_cover: applyMetaCover ? 'true' : 'false',
+      apply_meta_tags: applyMetaTags ? 'true' : 'false',
+      auto_create_meta_tags: autoCreateMetaTags ? 'true' : 'false',
+    }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['settings'] }); addToast('success', 'Saved') },
     onError: (e: Error) => addToast('error', e.message),
   })
@@ -510,6 +520,26 @@ function MetadataTab() {
           <div>
             <p className="text-sm text-ink">Apply cover image from metadata</p>
             <p className="text-xs text-ink-muted">When saving metadata, also update the book cover from the search result</p>
+          </div>
+        </label>
+        <label className="flex items-center gap-3 cursor-pointer">
+          <input type="checkbox" checked={applyMetaTags} onChange={e => setApplyMetaTags(e.target.checked)} className="accent-accent w-4 h-4" />
+          <div>
+            <p className="text-sm text-ink">Apply genre tags from metadata</p>
+            <p className="text-xs text-ink-muted">Automatically tag books with up to 3 detected genres (e.g. Horror, Fantasy, Reference)</p>
+          </div>
+        </label>
+        <label className={`flex items-center gap-3 pl-7 ${applyMetaTags ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'}`}>
+          <input
+            type="checkbox"
+            checked={autoCreateMetaTags}
+            disabled={!applyMetaTags}
+            onChange={e => setAutoCreateMetaTags(e.target.checked)}
+            className="accent-accent w-4 h-4"
+          />
+          <div>
+            <p className="text-sm text-ink">Auto-create missing genre tags</p>
+            <p className="text-xs text-ink-muted">Create new tags when a detected genre doesn&apos;t exist yet (turn off to only match existing tags)</p>
           </div>
         </label>
         <button className="btn-primary" onClick={() => saveSettingsMutation.mutate()} disabled={saveSettingsMutation.isPending}>

@@ -77,22 +77,37 @@ function TagDropdown({ allTags, bookTags, onTagAdded, onTagRemoved }: TagDropdow
 
       {open && (
         <div className="absolute z-20 left-0 right-0 mt-1 max-h-48 overflow-y-auto rounded-lg border border-line bg-surface-raised shadow-xl shadow-black/40">
-          {allTags.length === 0 ? (
+          {allTags.length === 0 && bookTags.length === 0 ? (
             <p className="px-3 py-2 text-xs text-ink-muted">No tags available</p>
           ) : (
-            allTags.map(tag => {
-              const checked = bookTags.includes(tag.name)
-              return (
-                <button key={tag.id} type="button" onClick={() => handleToggle(tag)}
-                  className="flex items-center gap-2 w-full px-3 py-2 text-sm text-ink hover:bg-surface-high transition-colors">
-                  <span className={['flex items-center justify-center w-4 h-4 rounded border shrink-0', checked ? 'bg-accent border-accent' : 'border-line-strong'].join(' ')}>
-                    {checked && <Check size={10} strokeWidth={3} className="text-white" />}
-                  </span>
-                  <span className="flex-1 text-left truncate">{tag.name}</span>
-                  <span className="text-ink-faint text-xs">{tag.book_count}</span>
-                </button>
-              )
-            })
+            <>
+              {/* Pending new tags (e.g. suggested from metadata) that don't exist in allTags yet */}
+              {bookTags
+                .filter(name => !allTags.some(t => t.name.toLowerCase() === name.toLowerCase()))
+                .map(name => (
+                  <button key={`new-${name}`} type="button" onClick={() => onTagRemoved(-1, name)}
+                    className="flex items-center gap-2 w-full px-3 py-2 text-sm text-ink hover:bg-surface-high transition-colors">
+                    <span className="flex items-center justify-center w-4 h-4 rounded border shrink-0 bg-accent border-accent">
+                      <Check size={10} strokeWidth={3} className="text-white" />
+                    </span>
+                    <span className="flex-1 text-left truncate">{name}</span>
+                    <span className="text-accent text-[10px] font-semibold uppercase tracking-wide">new</span>
+                  </button>
+                ))}
+              {allTags.map(tag => {
+                const checked = bookTags.some(t => t.toLowerCase() === tag.name.toLowerCase())
+                return (
+                  <button key={tag.id} type="button" onClick={() => handleToggle(tag)}
+                    className="flex items-center gap-2 w-full px-3 py-2 text-sm text-ink hover:bg-surface-high transition-colors">
+                    <span className={['flex items-center justify-center w-4 h-4 rounded border shrink-0', checked ? 'bg-accent border-accent' : 'border-line-strong'].join(' ')}>
+                      {checked && <Check size={10} strokeWidth={3} className="text-white" />}
+                    </span>
+                    <span className="flex-1 text-left truncate">{tag.name}</span>
+                    <span className="text-ink-faint text-xs">{tag.book_count}</span>
+                  </button>
+                )
+              })}
+            </>
           )}
         </div>
       )}
@@ -179,10 +194,11 @@ export default function BookDialog({ bookId, onClose, onDelete }: BookDialogProp
     : []
 
   function handleTagAdded(name: string) {
-    if (pendingTagsRemoved.includes(name)) {
-      setPendingTagsRemoved(prev => prev.filter(t => t !== name))
-    } else if (!displayTags.includes(name)) {
-      setPendingTagsAdded(prev => [...prev, name])
+    const low = name.toLowerCase()
+    if (pendingTagsRemoved.some(t => t.toLowerCase() === low)) {
+      setPendingTagsRemoved(prev => prev.filter(t => t.toLowerCase() !== low))
+    } else if (!displayTags.some(t => t.toLowerCase() === low)) {
+      setPendingTagsAdded(prev => (prev.some(t => t.toLowerCase() === low) ? prev : [...prev, name]))
     }
   }
 
@@ -258,10 +274,11 @@ export default function BookDialog({ bookId, onClose, onDelete }: BookDialogProp
         old => old ? { ...old, books: old.books.map(b => b.id === bookId ? { ...b, ...updated } : b) } : old,
       )
       qc.setQueryData(['book', bookId], updated)
-      // Background refetch to pick up cover_filename / tag changes from the server
+      // Background refetch to pick up cover_filename / tag / series changes from the server
       qc.invalidateQueries({ queryKey: ['books'] })
       qc.invalidateQueries({ queryKey: ['book', bookId] })
       qc.invalidateQueries({ queryKey: ['tags'] })
+      qc.invalidateQueries({ queryKey: ['series'] })
       onClose()
     },
     onError: () => {},
@@ -565,9 +582,18 @@ export default function BookDialog({ bookId, onClose, onDelete }: BookDialogProp
             if (result.title) setTitle(result.title)
             if (result.author) setAuthor(result.author)
             if (result.published_date) setPublishedDate(result.published_date)
+            if (result.series) setSeries(result.series)
+            if (result.series_order != null) setSeriesOrder(String(result.series_order))
             // Apply cover from metadata if setting is on (default: apply unless explicitly disabled)
             const applyCover = settings?.apply_meta_cover !== 'false'
             if (applyCover && result.cover_url) setPendingCover({ url: result.cover_url })
+            // Apply genre tags from metadata if setting is on (default: apply unless explicitly disabled)
+            const applyTags = settings?.apply_meta_tags !== 'false'
+            if (applyTags && result.genres && result.genres.length > 0) {
+              for (const genre of result.genres) {
+                handleTagAdded(genre)
+              }
+            }
           }}
         />
       )}

@@ -144,7 +144,7 @@ export default function UploadPage({ onClose }: Props) {
           <Upload className={`w-8 h-8 ${dragging ? 'text-accent' : 'text-ink-muted'}`} />
           <div className="text-center">
             <p className="text-sm font-medium text-ink">Drop files or folders here</p>
-            <p className="text-xs text-ink-muted mt-1">EPUB, PDF, MOBI, AZW3, FB2, DJVU, CBZ, CBR, TXT, Audiobooks · max 128 MB</p>
+            <p className="text-xs text-ink-muted mt-1">EPUB, PDF, MOBI, AZW3, FB2, DJVU, CBZ, CBR, TXT (max 128 MB) · Audiobooks (max 2 GB)</p>
           </div>
           <button
             type="button"

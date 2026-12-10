@@ -6,6 +6,8 @@ import {
   CloudOff,
   HardDrive,
   Headphones,
+  Layers,
+  List,
   Loader2,
   RefreshCw,
   Search,
@@ -14,12 +16,14 @@ import {
 } from 'lucide-react'
 import { useStore } from '../store'
 import { useOfflineStore } from '../offline/store'
+import { useAudioStore } from '../audio/store'
 import { type OfflineBookRecord, formatBytes, getStorageEstimate } from '../offline/db'
 import { useBookCoverUrl } from '../offline/covers'
 import { useToast } from '../contexts/toast'
-import type { Book } from '../types'
+import type { Book, ReadStatusFilter, SeriesGroup } from '../types'
 import EbookReader from '../components/EbookReader'
-import AudiobookPlayer from '../components/AudiobookPlayer'
+import ContinueReadingShelf from '../components/ContinueReadingShelf'
+import SeriesView from '../components/SeriesView'
 
 type OfflineSort = 'recent' | 'size' | 'title' | 'author'
 
@@ -138,12 +142,15 @@ export default function DownloadsPage() {
 
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<OfflineSort>('recent')
+  const [statusFilter, setStatusFilter] = useState<ReadStatusFilter>('')
+  const [typeFilter, setTypeFilter] = useState<string>('')
+  const [offlineViewMode, setOfflineViewMode] = useState<'list' | 'series'>('list')
+  const [selectedSeries, setSelectedSeries] = useState<string>('')
   const [removingId, setRemovingId] = useState<number | null>(null)
   const [confirmClearAll, setConfirmClearAll] = useState(false)
   const [clearingAll, setClearingAll] = useState(false)
   const [storageEstimate, setStorageEstimate] = useState<{ usage: number; quota: number } | null>(null)
   const [activeReaderBook, setActiveReaderBook] = useState<Book | null>(null)
-  const [activePlayerBook, setActivePlayerBook] = useState<Book | null>(null)
 
   const downloadedList = useMemo(() => Object.values(downloadedBooksMap), [downloadedBooksMap])
   const activeDownloads = useMemo(() => Object.values(activeDownloadsMap), [activeDownloadsMap])
@@ -167,21 +174,65 @@ export default function DownloadsPage() {
     return () => { active = false }
   }, [downloadedList.length, totalBookBytes])
 
+  const inProgressBooks = useMemo(() => {
+    return downloadedList
+      .filter(rec => {
+        const b = rec.book
+        const p = b.progress ?? 0
+        return b.read_status === 'reading' || (p > 0 && p < 0.99 && b.read_status !== 'finished')
+      })
+      .sort((a, b) => {
+        const ta = new Date(a.progressUpdatedAt || a.downloadedAt).getTime()
+        const tb = new Date(b.progressUpdatedAt || b.downloadedAt).getTime()
+        return tb - ta
+      })
+      .map(r => r.book)
+  }, [downloadedList])
+
   const filteredBooks = useMemo(() => {
     const q = query.trim().toLowerCase()
-    const list = q
-      ? downloadedList.filter(rec => {
-          const b = rec.book
-          return (
-            (b.title || '').toLowerCase().includes(q) ||
-            (b.author || '').toLowerCase().includes(q) ||
-            (b.series || '').toLowerCase().includes(q) ||
-            b.filename.toLowerCase().includes(q)
-          )
-        })
-      : [...downloadedList]
+    const list = downloadedList.filter(rec => {
+      const b = rec.book
+      if (q) {
+        const tagMatch = (b.tags || []).some(t => t.toLowerCase().includes(q))
+        const fmtMatch = (b.file_format || '').toLowerCase().includes(q) || (b.audio_format || '').toLowerCase().includes(q)
+        const textMatch =
+          (b.title || '').toLowerCase().includes(q) ||
+          (b.author || '').toLowerCase().includes(q) ||
+          (b.series || '').toLowerCase().includes(q) ||
+          b.filename.toLowerCase().includes(q)
+        if (!textMatch && !tagMatch && !fmtMatch) return false
+      }
+      if (typeFilter === 'ebook' && b.is_audiobook) return false
+      if (typeFilter === 'audiobook' && !b.is_audiobook) return false
+      if (typeFilter && typeFilter !== 'ebook' && typeFilter !== 'audiobook') {
+        if ((b.file_format || '').toLowerCase() !== typeFilter) return false
+      }
+      if (statusFilter) {
+        const p = b.progress ?? 0
+        const isFinished = b.read_status === 'finished' || p >= 0.99
+        const isReading = !isFinished && (b.read_status === 'reading' || p > 0)
+        if (statusFilter === 'reading' && !isReading) return false
+        if (statusFilter === 'finished' && !isFinished) return false
+        if (statusFilter === 'unread' && (isReading || isFinished)) return false
+      }
+      if (selectedSeries) {
+        const sname = (b.series || '').trim()
+        if (selectedSeries === '__standalone__') {
+          if (sname !== '') return false
+        } else if (sname !== selectedSeries) {
+          return false
+        }
+      }
+      return true
+    })
 
     list.sort((a, b) => {
+      if (selectedSeries && selectedSeries !== '__standalone__') {
+        const oa = a.book.series_order ?? Number.MAX_SAFE_INTEGER
+        const ob = b.book.series_order ?? Number.MAX_SAFE_INTEGER
+        if (oa !== ob) return oa - ob
+      }
       switch (sort) {
         case 'size':
           return (b.fileSize + b.coverSize) - (a.fileSize + a.coverSize)
@@ -195,13 +246,63 @@ export default function DownloadsPage() {
       }
     })
     return list
-  }, [downloadedList, query, sort])
+  }, [downloadedList, query, sort, typeFilter, statusFilter, selectedSeries])
+
+  const offlineSeriesData = useMemo(() => {
+    const groups = new Map<string, OfflineBookRecord[]>()
+    let standaloneCount = 0
+    for (const rec of filteredBooks) {
+      const sname = (rec.book.series || '').trim()
+      if (!sname) {
+        standaloneCount++
+        continue
+      }
+      const arr = groups.get(sname) ?? []
+      arr.push(rec)
+      groups.set(sname, arr)
+    }
+    const series: SeriesGroup[] = []
+    for (const [name, recs] of groups.entries()) {
+      recs.sort((a, b) => (a.book.series_order ?? 9999) - (b.book.series_order ?? 9999))
+      const completed = recs.filter(r => r.book.read_status === 'finished' || (r.book.progress ?? 0) >= 0.99).length
+      const inProg = recs.filter(r => {
+        const p = r.book.progress ?? 0
+        return r.book.read_status === 'reading' || (p > 0 && p < 0.99 && r.book.read_status !== 'finished')
+      }).length
+      const coverRec = recs.find(r => r.book.cover_filename) ?? recs[0]
+      const authors = Array.from(new Set(recs.map(r => r.book.author).filter(Boolean) as string[]))
+      series.push({
+        name,
+        book_count: recs.length,
+        completed_count: completed,
+        in_progress_count: inProg,
+        cover_book_id: coverRec.book.id,
+        cover_filename: coverRec.book.cover_filename,
+        authors: authors.slice(0, 2),
+        is_audiobook_only: recs.every(r => Boolean(r.book.is_audiobook)),
+      })
+    }
+    series.sort((a, b) => a.name.localeCompare(b.name))
+    return { series, standaloneCount }
+  }, [filteredBooks])
+
+  const handleResetOfflineProgress = async (book: Book) => {
+    await useOfflineStore.getState().saveProgress(book.id, {
+      progress: 0,
+      progress_location: null,
+      read_status: 'unread',
+    })
+    if (!isOffline) {
+      queryClient.invalidateQueries({ queryKey: ['books'] })
+      queryClient.invalidateQueries({ queryKey: ['in-progress'] })
+    }
+  }
 
   const handleOpenBook = (book: Book) => {
     // Use latest book snapshot from offline store so local progress is up to date
     const latest = useOfflineStore.getState().downloadedBooks[book.id]?.book ?? book
     if (latest.is_audiobook) {
-      setActivePlayerBook(latest)
+      useAudioStore.getState().openBook(latest)
     } else {
       setActiveReaderBook(latest)
     }
@@ -386,45 +487,150 @@ export default function DownloadsPage() {
         </div>
       )}
 
-      {/* Search + Sort (when there are downloaded books) */}
+      {/* Continue Reading shelf (offline & online) */}
+      {!query && !statusFilter && !typeFilter && !selectedSeries && inProgressBooks.length > 0 && (
+        <ContinueReadingShelf
+          books={inProgressBooks}
+          onOpen={handleOpenBook}
+          onResetProgress={handleResetOfflineProgress}
+        />
+      )}
+
+      {/* Search + Filters + Sort (when there are downloaded books) */}
       {downloadedList.length > 0 && (
-        <div className="flex flex-col sm:flex-row gap-2">
-          <div className="relative flex-1">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted pointer-events-none" />
-            <input
-              type="text"
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-              placeholder="Filter offline books…"
-              className="field !pl-9 !pr-8"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink"
-                aria-label="Clear search"
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-col sm:flex-row gap-2">
+            <div className="relative flex-1">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted pointer-events-none" />
+              <input
+                type="text"
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+                placeholder="Search title, author, series, tags, format…"
+                className="field !pl-9 !pr-8"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink"
+                  aria-label="Clear search"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={typeFilter}
+                onChange={e => setTypeFilter(e.target.value)}
+                aria-label="Filter offline books by type"
+                className="field w-auto"
               >
-                <X size={14} />
-              </button>
-            )}
+                <option value="">All Types</option>
+                <option value="ebook">Ebooks</option>
+                <option value="audiobook">Audiobooks</option>
+                <option value="epub">EPUB</option>
+                <option value="pdf">PDF</option>
+              </select>
+
+              <select
+                value={statusFilter}
+                onChange={e => setStatusFilter(e.target.value as ReadStatusFilter)}
+                aria-label="Filter offline books by status"
+                className="field w-auto"
+              >
+                <option value="">All Statuses</option>
+                <option value="reading">In Progress</option>
+                <option value="unread">Unread</option>
+                <option value="finished">Completed</option>
+              </select>
+
+              <select
+                value={sort}
+                onChange={e => setSort(e.target.value as OfflineSort)}
+                aria-label="Sort offline books"
+                className="field w-auto"
+              >
+                <option value="recent">Recently Downloaded</option>
+                <option value="size">Largest First</option>
+                <option value="title">Title (A–Z)</option>
+                <option value="author">Author (A–Z)</option>
+              </select>
+
+              <div className="inline-flex h-9 rounded-lg border border-line bg-surface-raised overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => { setOfflineViewMode('list'); setSelectedSeries('') }}
+                  aria-label="List view"
+                  title="List view"
+                  className={`px-2.5 flex items-center justify-center transition-colors ${offlineViewMode === 'list' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'}`}
+                >
+                  <List size={14} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setOfflineViewMode('series'); setSelectedSeries('') }}
+                  aria-label="Group by Series"
+                  title="Group by Series"
+                  className={`px-2.5 flex items-center justify-center border-l border-line transition-colors ${offlineViewMode === 'series' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'}`}
+                >
+                  <Layers size={14} />
+                </button>
+              </div>
+            </div>
           </div>
 
-          <select
-            value={sort}
-            onChange={e => setSort(e.target.value as OfflineSort)}
-            aria-label="Sort offline books"
-            className="field sm:w-48"
-          >
-            <option value="recent">Recently Downloaded</option>
-            <option value="size">Largest First</option>
-            <option value="title">Title (A–Z)</option>
-            <option value="author">Author (A–Z)</option>
-          </select>
+          {/* Active filter chips */}
+          {(query || typeFilter || statusFilter || selectedSeries) && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {selectedSeries && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedSeries('')}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-accent/15 text-accent border border-accent/30 hover:bg-accent/25 transition-colors"
+                >
+                  <span>Series: {selectedSeries === '__standalone__' ? 'Standalone' : selectedSeries}</span>
+                  <X size={11} />
+                </button>
+              )}
+              {typeFilter && (
+                <button
+                  type="button"
+                  onClick={() => setTypeFilter('')}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-accent/15 text-accent border border-accent/30 hover:bg-accent/25 transition-colors"
+                >
+                  <span>Type: {typeFilter.toUpperCase()}</span>
+                  <X size={11} />
+                </button>
+              )}
+              {statusFilter && (
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('')}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-accent/15 text-accent border border-accent/30 hover:bg-accent/25 transition-colors"
+                >
+                  <span>Status: {statusFilter === 'reading' ? 'In Progress' : statusFilter === 'finished' ? 'Completed' : 'Unread'}</span>
+                  <X size={11} />
+                </button>
+              )}
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-accent/15 text-accent border border-accent/30 hover:bg-accent/25 transition-colors"
+                >
+                  <span>Search: &ldquo;{query}&rdquo;</span>
+                  <X size={11} />
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
-      {/* Book list or empty state */}
+      {/* Book list or Series view or empty state */}
       {downloadedList.length === 0 && activeDownloads.length === 0 ? (
         <div className="card p-10 flex flex-col items-center justify-center text-center gap-3 text-ink-muted">
           <CloudOff className="w-12 h-12 opacity-30" />
@@ -444,12 +650,35 @@ export default function DownloadsPage() {
             </button>
           )}
         </div>
+      ) : offlineViewMode === 'series' && !selectedSeries ? (
+        <SeriesView
+          series={offlineSeriesData.series}
+          standaloneCount={offlineSeriesData.standaloneCount}
+          gridSize={145}
+          onSelectSeries={(name) => setSelectedSeries(name)}
+          onSelectStandalone={() => setSelectedSeries('__standalone__')}
+        />
       ) : filteredBooks.length === 0 ? (
         <div className="card p-8 text-center text-sm text-ink-muted">
-          No downloaded books match &ldquo;{query}&rdquo;.
+          No downloaded books match your current filters.
         </div>
       ) : (
         <div className="flex flex-col gap-2">
+          {offlineViewMode === 'series' && selectedSeries && (
+            <div className="flex items-center gap-2 mb-1">
+              <button
+                type="button"
+                onClick={() => setSelectedSeries('')}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-surface-raised border border-line text-ink hover:border-line-strong transition-colors"
+              >
+                <ArrowLeft size={13} />
+                All Series
+              </button>
+              <h2 className="text-sm font-semibold text-ink truncate">
+                {selectedSeries === '__standalone__' ? 'Standalone Books' : selectedSeries}
+              </h2>
+            </div>
+          )}
           {filteredBooks.map(rec => (
             <DownloadedBookRow
               key={rec.id}
@@ -470,33 +699,6 @@ export default function DownloadsPage() {
               book={activeReaderBook}
               onClose={() => {
                 setActiveReaderBook(null)
-                if (!isOffline) queryClient.invalidateQueries({ queryKey: ['books'] })
-              }}
-            />
-          </div>
-        </div>
-      )}
-
-      {/* Fullscreen Audiobook Player */}
-      {activePlayerBook && (
-        <div className="fixed inset-0 z-50 bg-surface flex flex-col">
-          <div className="absolute top-4 right-4 z-10">
-            <button
-              onClick={() => {
-                setActivePlayerBook(null)
-                if (!isOffline) queryClient.invalidateQueries({ queryKey: ['books'] })
-              }}
-              className="p-2 rounded bg-surface-raised hover:bg-surface-high border border-line text-ink transition-colors"
-              aria-label="Close player"
-            >
-              <X size={20} />
-            </button>
-          </div>
-          <div className="flex-1 min-h-0">
-            <AudiobookPlayer
-              book={activePlayerBook}
-              onClose={() => {
-                setActivePlayerBook(null)
                 if (!isOffline) queryClient.invalidateQueries({ queryKey: ['books'] })
               }}
             />

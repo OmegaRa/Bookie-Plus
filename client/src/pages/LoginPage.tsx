@@ -1,5 +1,5 @@
 import React, { FormEvent, useState } from 'react';
-import { Loader2, WifiOff, RefreshCw } from 'lucide-react';
+import { Loader2, WifiOff, RefreshCw, Eye, EyeOff } from 'lucide-react';
 import api from '../api/client';
 import { useOfflineStore } from '../offline/store';
 
@@ -11,6 +11,7 @@ export default function LoginPage({ onSuccess }: Props) {
   const isOffline = useOfflineStore(s => s.isOffline);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -84,17 +85,26 @@ export default function LoginPage({ onSuccess }: Props) {
             </div>
 
             {/* Password */}
-            <div className="mb-6">
+            <div className="mb-6 relative">
               <input
                 id="password"
-                type="password"
+                type={showPassword ? 'text' : 'password'}
                 autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full bg-surface-raised border border-line rounded px-3 py-2 text-ink placeholder-ink-muted text-sm focus:outline-none focus:border-accent/50 focus:ring-1 focus:ring-accent/30 transition-colors"
+                className="w-full bg-surface-raised border border-line rounded pl-3 pr-9 py-2 text-ink placeholder-ink-muted text-sm focus:outline-none focus:border-accent/50 focus:ring-1 focus:ring-accent/30 transition-colors"
                 placeholder="Password"
                 disabled={loading}
               />
+              <button
+                type="button"
+                onClick={() => setShowPassword(prev => !prev)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink transition-colors"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                tabIndex={-1}
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
             </div>
 
             {/* Submit */}

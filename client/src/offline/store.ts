@@ -24,7 +24,7 @@ export interface ActiveDownload {
 
 interface ProgressPatch {
   progress: number
-  progress_location?: string
+  progress_location?: string | null
   read_status?: string
 }
 
@@ -347,7 +347,7 @@ export const useOfflineStore = create<OfflineStoreState>((set, get) => ({
         book: {
           ...current.book,
           progress: patch.progress,
-          progress_location: patch.progress_location ?? current.book.progress_location,
+          progress_location: patch.progress_location === undefined ? current.book.progress_location : patch.progress_location,
           read_status: patch.read_status ?? current.book.read_status,
         },
         pendingProgressSync: pendingSync,
@@ -390,7 +390,7 @@ export const useOfflineStore = create<OfflineStoreState>((set, get) => ({
         try {
           await api.saveBookProgress(rec.id, {
             progress: rec.book.progress ?? 0,
-            progress_location: rec.book.progress_location ?? undefined,
+            progress_location: rec.book.progress_location ?? null,
             read_status: rec.book.read_status ?? 'reading',
           })
           const updated: OfflineBookRecord = { ...rec, pendingProgressSync: false }

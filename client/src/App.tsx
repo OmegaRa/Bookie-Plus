@@ -12,6 +12,8 @@ import DownloadsPage from './pages/DownloadsPage';
 import UploadPage from './pages/UploadPage';
 import SettingsPage from './pages/SettingsPage';
 import TopBar from './components/TopBar';
+import GlobalAudioPlayer from './components/GlobalAudioPlayer';
+import { useAudioStore } from './audio/store';
 
 export const OFFLINE_USER_STORAGE_KEY = 'bookie-offline-user';
 
@@ -78,6 +80,7 @@ type AuthState = 'loading' | 'first_run' | 'unauthenticated' | 'authenticated';
 
 export default function App() {
   const { view, setView, setUser } = useStore();
+  const hasMiniPlayer = useAudioStore(s => Boolean(s.activeBook && s.minimized));
   const isOffline = useOfflineStore(s => s.isOffline);
   const hydrate = useOfflineStore(s => s.hydrate);
   const setNavigatorOnline = useOfflineStore(s => s.setNavigatorOnline);
@@ -278,12 +281,13 @@ export default function App() {
               </div>
             )}
 
-            <main className="flex-1">
+            <main className={`flex-1${hasMiniPlayer ? ' pb-20' : ''}`}>
               {(view === 'library' || view === 'upload') && !isOffline && <LibraryPage />}
               {(view === 'downloads' || (isOffline && view !== 'settings')) && <DownloadsPage />}
               {view === 'settings' && !isOffline && <SettingsPage />}
             </main>
             {view === 'upload' && !isOffline && <UploadPage onClose={() => setView('library')} />}
+            <GlobalAudioPlayer />
           </div>
         )}
 

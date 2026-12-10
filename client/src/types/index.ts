@@ -88,13 +88,33 @@ export type SortField =
   | 'file_size'
   | 'page_count'
 
+export type ReadStatusFilter = '' | 'reading' | 'unread' | 'finished'
+
 export interface Filters {
   q: string
   format: string
   tag: string
   series: string
+  status: ReadStatusFilter
   sort: SortField
   order: 'asc' | 'desc'
+}
+
+export interface SeriesGroup {
+  name: string
+  book_count: number
+  completed_count: number
+  in_progress_count: number
+  cover_book_id: number
+  cover_filename: string | null
+  authors: string[]
+  is_audiobook_only: boolean
+}
+
+export interface GroupedSeriesResponse {
+  series: SeriesGroup[]
+  standalone_count: number
+  standalone_books: Book[]
 }
 
 // ─── Settings ────────────────────────────────────────────────────────────────

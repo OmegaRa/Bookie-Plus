@@ -11,6 +11,7 @@ import type {
   EmailAddress,
   Stats,
   UpdateInfo,
+  GroupedSeriesResponse,
 } from '../types'
 
 // ─── Base fetch wrapper ───────────────────────────────────────────────────────
@@ -155,6 +156,17 @@ export function bulkUpdateTags(payload: BulkUpdateTagsPayload): Promise<{ succes
 
 export function getSeries(): Promise<string[]> {
   return api<string[]>('/api/series')
+}
+
+export function getGroupedSeries(
+  params: Omit<GetBooksParams, 'page' | 'per_page' | 'series'> = {},
+): Promise<GroupedSeriesResponse> {
+  const query = buildQueryString(params as Record<string, unknown>)
+  return api<GroupedSeriesResponse>(`/api/series/grouped${query ? `?${query}` : ''}`)
+}
+
+export function getInProgressBooks(): Promise<{ books: Book[] }> {
+  return api<{ books: Book[] }>('/api/books/in-progress')
 }
 
 // ─── Tags ─────────────────────────────────────────────────────────────────────
@@ -507,7 +519,7 @@ export function sendBook(bookId: number, recipient?: string): Promise<{ success:
   })
 }
 
-export function saveBookProgress(id: number, data: { progress: number; progress_location?: string; read_status?: string }): Promise<Book> {
+export function saveBookProgress(id: number, data: { progress: number; progress_location?: string | null; read_status?: string }): Promise<Book> {
   return api<Book>(`/api/books/${id}/progress`, {
     method: 'POST',
     body: JSON.stringify(data),
@@ -645,6 +657,8 @@ export default {
   deleteUser,
   // Series
   getSeries,
+  getGroupedSeries,
+  getInProgressBooks,
   // Tags admin
   adminCreateTag,
   adminDeleteTag,

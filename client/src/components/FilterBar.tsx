@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Grid2x2, List, SlidersHorizontal, ChevronDown, X, Trash2, Tag as TagIcon, CheckSquare, CloudDownload, Sparkles } from 'lucide-react'
+import { Grid2x2, List, Layers, SlidersHorizontal, ChevronDown, X, Trash2, Tag as TagIcon, CheckSquare, CloudDownload, Sparkles } from 'lucide-react'
 import { useStore } from '../store'
 import { useOfflineStore } from '../offline/store'
 import { isOfflineSupported } from '../offline/db'
@@ -12,6 +12,8 @@ import BulkTagDialog from './BulkTagDialog'
 
 const FORMAT_OPTIONS = [
   { value: '', label: 'All Formats' },
+  { value: 'ebook', label: 'All Ebooks' },
+  { value: 'audiobook', label: 'All Audiobooks' },
   { value: 'epub', label: 'EPUB' },
   { value: 'pdf', label: 'PDF' },
   { value: 'mobi', label: 'MOBI' },
@@ -29,6 +31,13 @@ const FORMAT_OPTIONS = [
   { value: 'ogg', label: 'OGG' },
   { value: 'wma', label: 'WMA' },
   { value: 'opus', label: 'OPUS' },
+]
+
+const STATUS_OPTIONS = [
+  { value: '', label: 'All Statuses' },
+  { value: 'reading', label: 'In Progress' },
+  { value: 'unread', label: 'Unread' },
+  { value: 'finished', label: 'Completed' },
 ]
 
 const SORT_OPTIONS = [
@@ -120,9 +129,10 @@ export default function FilterBar() {
 
   const hasActiveFilters =
     filters.format !== '' || filters.tag !== '' || filters.series !== '' ||
+    (filters.status ?? '') !== '' ||
     filters.sort !== 'author' || filters.order !== 'asc'
 
-  const clearFilters = () => setFilters({ format: '', tag: '', series: '', sort: 'author', order: 'asc' })
+  const clearFilters = () => setFilters({ format: '', tag: '', series: '', status: '', sort: 'author', order: 'asc' })
   const toggleOrder = () => setFilters({ order: filters.order === 'asc' ? 'desc' : 'asc' })
 
   const handleBulkDelete = async () => {
@@ -324,6 +334,19 @@ export default function FilterBar() {
         </select>
       </Sel>
 
+      <Sel width="w-32">
+        <select
+          value={filters.status ?? ''}
+          onChange={e => setFilters({ status: e.target.value as typeof filters.status })}
+          className={`${selectCls} w-full`}
+          aria-label="Filter by reading status"
+        >
+          {STATUS_OPTIONS.map(o => (
+            <option key={o.value} value={o.value}>{o.label}</option>
+          ))}
+        </select>
+      </Sel>
+
       {seriesList.length > 0 && (
         <Sel width="w-32">
           <select
@@ -425,15 +448,39 @@ export default function FilterBar() {
         </Sel>
       )}
 
-      {/* View mode toggle */}
-      <button
-        type="button"
-        onClick={() => setViewMode(viewMode === 'grid' ? 'list' : 'grid')}
-        aria-label={viewMode === 'grid' ? 'Switch to list view' : 'Switch to grid view'}
-        className="h-8 px-2.5 rounded border border-line bg-surface-raised text-ink-muted hover:text-ink hover:border-line-strong transition-colors focus-visible:outline-none focus:border-accent focus:ring-1 focus:ring-accent"
-      >
-        {viewMode === 'grid' ? <Grid2x2 size={15} /> : <List size={15} />}
-      </button>
+      {/* View mode toggle: Grid / List / Series */}
+      <div className="inline-flex h-8 rounded border border-line bg-surface-raised overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setViewMode('grid')}
+          aria-label="Grid view"
+          title="Grid view"
+          className={`px-2.5 flex items-center justify-center transition-colors ${viewMode === 'grid' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'}`}
+        >
+          <Grid2x2 size={14} />
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewMode('list')}
+          aria-label="List view"
+          title="List view"
+          className={`px-2.5 flex items-center justify-center border-l border-line transition-colors ${viewMode === 'list' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'}`}
+        >
+          <List size={14} />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setViewMode('series')
+            if (filters.series) setFilters({ series: '' })
+          }}
+          aria-label="Series view"
+          title="Group by Series"
+          className={`px-2.5 flex items-center justify-center border-l border-line transition-colors ${viewMode === 'series' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'}`}
+        >
+          <Layers size={14} />
+        </button>
+      </div>
 
       {/* Select mode button */}
       <button
@@ -498,7 +545,7 @@ export default function FilterBar() {
               aria-expanded={mobilePanel === 'views'}
               aria-label="View options"
             >
-              {viewMode === 'grid' ? <Grid2x2 size={14} /> : <List size={14} />}
+              {viewMode === 'grid' ? <Grid2x2 size={14} /> : viewMode === 'list' ? <List size={14} /> : <Layers size={14} />}
             </button>
 
             {/* Select trigger */}
@@ -545,6 +592,62 @@ export default function FilterBar() {
       {!selectionMode && mobilePanel === 'views' && (
         <div className="lg:hidden pb-1">
           {viewControls}
+        </div>
+      )}
+
+      {/* Active filter chips (quick-clear) */}
+      {!selectionMode && (filters.format || filters.status || filters.series || filters.tag || filters.q) && (
+        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+          {filters.q && (
+            <button
+              type="button"
+              onClick={() => setFilters({ q: '' })}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-accent/15 text-accent border border-accent/30 hover:bg-accent/25 transition-colors"
+            >
+              <span>Search: &ldquo;{filters.q}&rdquo;</span>
+              <X size={11} />
+            </button>
+          )}
+          {filters.format && (
+            <button
+              type="button"
+              onClick={() => setFilters({ format: '' })}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-accent/15 text-accent border border-accent/30 hover:bg-accent/25 transition-colors"
+            >
+              <span>{FORMAT_OPTIONS.find(o => o.value === filters.format)?.label ?? filters.format.toUpperCase()}</span>
+              <X size={11} />
+            </button>
+          )}
+          {filters.status && (
+            <button
+              type="button"
+              onClick={() => setFilters({ status: '' })}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-accent/15 text-accent border border-accent/30 hover:bg-accent/25 transition-colors"
+            >
+              <span>{STATUS_OPTIONS.find(o => o.value === filters.status)?.label ?? filters.status}</span>
+              <X size={11} />
+            </button>
+          )}
+          {filters.series && (
+            <button
+              type="button"
+              onClick={() => setFilters({ series: '' })}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-accent/15 text-accent border border-accent/30 hover:bg-accent/25 transition-colors"
+            >
+              <span>Series: {filters.series === '__standalone__' ? 'Standalone' : filters.series}</span>
+              <X size={11} />
+            </button>
+          )}
+          {filters.tag && (
+            <button
+              type="button"
+              onClick={() => setFilters({ tag: '' })}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-accent/15 text-accent border border-accent/30 hover:bg-accent/25 transition-colors"
+            >
+              <span>Tag: {filters.tag}</span>
+              <X size={11} />
+            </button>
+          )}
         </div>
       )}
 

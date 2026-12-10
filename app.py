@@ -348,8 +348,8 @@ COVERS_DIR = DATA_DIR / "covers"
 ALLOWED_EXTENSIONS = {"epub", "pdf", "mobi", "azw", "azw3", "fb2", "djvu", "cbz", "cbr", "txt",
                       "mp3", "m4b", "m4a", "aac", "flac", "ogg", "wma", "opus"}
 AUDIOBOOK_EXTENSIONS = {"mp3", "m4b", "m4a", "aac", "flac", "ogg", "wma", "opus"}
-MAX_UPLOAD_MB = 128
-MAX_AUDIOBOOK_MB = 500  # Larger limit for audiobooks
+MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "128"))
+MAX_AUDIOBOOK_MB = int(os.environ.get("MAX_AUDIOBOOK_MB", "2048"))  # Larger limit for audiobooks (default 2 GB)
 
 
 def get_book_dir(book) -> Path:
@@ -411,17 +411,21 @@ _MAGIC_BYTES: dict[str, list[bytes]] = {
              b"Rar!\x1a\x07\x01\x00",  # RAR v5
              b"PK\x03\x04"],            # some CBRs are actually ZIPs
     "djvu": [b"AT&TFORM"],
-    "mp3":  [b"\xff\xfb", b"\xff\xfa", b"ID3"],  # MP3 syncword or ID3 tag
-    "m4b":  [b"\x00\x00\x00\x18ftypM4B"],        # M4B atom signature
-    "m4a":  [b"\x00\x00\x00\x20ftypisom"],       # M4A ISO Base Media signature
+    "mp3":  [b"\xff\xfb", b"\xff\xfa", b"\xff\xf3", b"\xff\xf2", b"ID3"],  # MP3 syncword or ID3 tag
     "flac": [b"fLaC"],                            # FLAC signature
     "ogg":  [b"OggS"],                            # OGG signature
 }
-_MAGIC_READ_BYTES = 8  # max prefix length we need to read
+_MAGIC_READ_BYTES = 12  # max prefix length we need to read
 
 
 def _magic_ok(file_storage, ext: str) -> bool:
     """Return True if the uploaded file's header matches the expected format."""
+    if ext in ("m4b", "m4a"):
+        # ISO Base Media / MP4 containers have a variable 4-byte ftyp box size
+        # followed by 'ftyp' at bytes 4..8.
+        header = file_storage.read(12)
+        file_storage.seek(0)
+        return len(header) >= 8 and header[4:8] == b"ftyp"
     sigs = _MAGIC_BYTES.get(ext)
     if not sigs:
         return True  # no check defined for this extension
@@ -558,7 +562,7 @@ def create_app():
         "DATABASE_URL", f"sqlite:///{(DATA_DIR / DEFAULT_DB_FILENAME).absolute()}"
     )
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
-    app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_MB * 1024 * 1024
+    app.config["MAX_CONTENT_LENGTH"] = max(MAX_UPLOAD_MB, MAX_AUDIOBOOK_MB) * 1024 * 1024
     app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY") or _get_or_create_secret_key()
     app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=30)
     app.config["SESSION_COOKIE_HTTPONLY"] = True
@@ -634,15 +638,17 @@ def create_app():
     # Books – CRUD
     # -----------------------------------------------------------------------
 
-    @app.route("/api/books", methods=["GET"])
-    @login_required
-    def list_books():
-        query = Book.query
+    def _apply_book_filters(query, include_series=True):
         search = request.args.get("q", "").strip()
         if search:
             # Escape LIKE metacharacters so they're treated as literals
             escaped = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             like = f"%{escaped}%"
+            tag_book_ids = (
+                db.session.query(BookTag.book_id)
+                .join(Tag, Tag.id == BookTag.tag_id)
+                .filter(Tag.name.ilike(like))
+            )
             query = query.filter(
                 db.or_(
                     Book.title.ilike(like),
@@ -650,20 +656,57 @@ def create_app():
                     Book.series.ilike(like),
                     Book.isbn.ilike(like),
                     Book.isbn13.ilike(like),
+                    Book.file_format.ilike(like),
+                    Book.audio_format.ilike(like),
+                    Book.id.in_(tag_book_ids),
                 )
             )
-        fmt = request.args.get("format")
-        if fmt:
-            query = query.filter(Book.file_format == fmt.lower())
-        series_filter = request.args.get("series")
-        if series_filter:
-            query = query.filter(Book.series == series_filter)
+        fmt = request.args.get("format", "").strip().lower()
+        if fmt == "audiobook":
+            query = query.filter(Book.is_audiobook.is_(True))
+        elif fmt == "ebook":
+            query = query.filter(db.or_(Book.is_audiobook.is_(False), Book.is_audiobook.is_(None)))
+        elif fmt:
+            query = query.filter(Book.file_format == fmt)
+        if include_series:
+            series_filter = request.args.get("series")
+            if series_filter == "__standalone__":
+                query = query.filter(db.or_(Book.series.is_(None), Book.series == ""))
+            elif series_filter:
+                query = query.filter(Book.series == series_filter)
         lang = request.args.get("language")
         if lang:
             query = query.filter(Book.language == lang)
         tag = request.args.get("tag")
         if tag:
             query = query.join(BookTag, BookTag.book_id == Book.id).join(Tag, Tag.id == BookTag.tag_id).filter(Tag.name == tag)
+        status = request.args.get("status", "").strip().lower()
+        if status == "reading":
+            query = query.filter(
+                db.or_(
+                    Book.read_status == "reading",
+                    db.and_(
+                        Book.progress > 0,
+                        Book.progress < 0.99,
+                        db.or_(Book.read_status.is_(None), Book.read_status != "finished"),
+                    ),
+                )
+            )
+        elif status == "finished":
+            query = query.filter(db.or_(Book.read_status == "finished", Book.progress >= 0.99))
+        elif status == "unread":
+            query = query.filter(
+                db.and_(
+                    db.or_(Book.read_status.is_(None), Book.read_status == "unread"),
+                    db.or_(Book.progress.is_(None), Book.progress <= 0),
+                )
+            )
+        return query
+
+    @app.route("/api/books", methods=["GET"])
+    @login_required
+    def list_books():
+        query = _apply_book_filters(Book.query)
         _SORT_COLS = {"author", "title", "type", "series", "published_date", "date_added", "file_size", "rating"}
         sort = request.args.get("sort", "author")
         if sort not in _SORT_COLS:
@@ -980,23 +1023,75 @@ def create_app():
     @login_required
     def get_book_ids():
         """Return all book IDs matching the current filters (no pagination)."""
-        query = Book.query
-        search = request.args.get("q", "").strip()
-        if search:
-            escaped = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            like = f"%{escaped}%"
-            query = query.filter(db.or_(
-                Book.title.ilike(like), Book.author.ilike(like),
-                Book.series.ilike(like), Book.isbn.ilike(like), Book.isbn13.ilike(like),
-            ))
-        fmt = request.args.get("format")
-        if fmt:
-            query = query.filter(Book.file_format == fmt.lower())
-        if series := request.args.get("series"):
-            query = query.filter(Book.series == series)
-        if tag := request.args.get("tag"):
-            query = query.join(BookTag, BookTag.book_id == Book.id).join(Tag, Tag.id == BookTag.tag_id).filter(Tag.name == tag)
+        query = _apply_book_filters(Book.query)
         return jsonify({"ids": [b.id for b in query.with_entities(Book.id).all()]})
+
+    @app.route("/api/books/in-progress", methods=["GET"])
+    @login_required
+    def get_in_progress_books():
+        """Return books currently being read or listened to, most recently updated first."""
+        books = (
+            Book.query.filter(
+                db.or_(
+                    Book.read_status == "reading",
+                    db.and_(
+                        Book.progress > 0,
+                        Book.progress < 0.99,
+                        db.or_(Book.read_status.is_(None), Book.read_status != "finished"),
+                    ),
+                )
+            )
+            .order_by(Book.date_modified.desc())
+            .limit(20)
+            .all()
+        )
+        return jsonify({"books": [b.to_dict() for b in books]})
+
+    @app.route("/api/series/grouped", methods=["GET"])
+    @login_required
+    def get_grouped_series():
+        """Return books grouped by series with progress summaries and standalone count."""
+        query = _apply_book_filters(Book.query, include_series=False)
+        books = query.all()
+        groups = {}
+        standalone_books = []
+
+        for b in books:
+            sname = (b.series or "").strip()
+            if not sname:
+                standalone_books.append(b)
+                continue
+            groups.setdefault(sname, []).append(b)
+
+        order = request.args.get("order", "asc")
+        series_items = []
+        for sname, sbooks in groups.items():
+            sbooks.sort(key=lambda b: (b.series_order is None, b.series_order or 0, (b.title or b.filename).lower()))
+            completed = sum(1 for b in sbooks if b.read_status == "finished" or (b.progress or 0) >= 0.99)
+            in_progress = sum(
+                1 for b in sbooks
+                if b.read_status == "reading" or (0 < (b.progress or 0) < 0.99 and b.read_status != "finished")
+            )
+            cover_book = next((b for b in sbooks if b.cover_filename), sbooks[0])
+            authors = sorted({b.author for b in sbooks if b.author})
+            series_items.append({
+                "name": sname,
+                "book_count": len(sbooks),
+                "completed_count": completed,
+                "in_progress_count": in_progress,
+                "cover_book_id": cover_book.id,
+                "cover_filename": cover_book.cover_filename,
+                "authors": authors[:2],
+                "is_audiobook_only": all(bool(b.is_audiobook) for b in sbooks),
+            })
+
+        series_items.sort(key=lambda s: s["name"].lower(), reverse=(order == "desc"))
+        standalone_books.sort(key=lambda b: ((b.author or "").lower(), (b.title or b.filename).lower()))
+        return jsonify({
+            "series": series_items,
+            "standalone_count": len(standalone_books),
+            "standalone_books": [b.to_dict() for b in standalone_books[:50]],
+        })
 
     @app.route("/api/books/bulk-fetch-metadata", methods=["POST"])
     @login_required
@@ -1319,14 +1414,15 @@ def create_app():
             except (TypeError, ValueError):
                 return jsonify({"error": "Invalid progress value"}), 400
                 
-        if progress_location is not None:
-            book.progress_location = str(progress_location)
+        if "progress_location" in data:
+            book.progress_location = None if progress_location is None else str(progress_location)
             
         if read_status is not None:
             if read_status not in ("unread", "reading", "finished"):
                 return jsonify({"error": "Invalid read_status value"}), 400
             book.read_status = read_status
-            
+
+        book.date_modified = datetime.now(timezone.utc)
         db.session.commit()
         return jsonify(book.to_dict())
 

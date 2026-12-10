@@ -27,13 +27,15 @@ I have added the ability to host audiobooks, and the ability to listen to audiob
 - **EPUB Cleanup**: Tidy EPUB files in place on upload, per book, or across the library—writes Bookie+ metadata into the OPF, removes distributor pages and Calibre/Sigil leftovers, promotes and styles chapter headings, fills empty page titles, rebuilds missing tables of contents, and fixes all-caps TOC entries using the book's own casing (configurable with a live before/after preview in **Settings → EPUB Cleanup**)
 - Cover extraction, search, and direct embedding into EPUB files
 - Series tracking and tagging (think shelves, minus the complexity)
+- **Series Grouping View & Reading Filters**: Switch between Grid, List, and Series views (with per-series completion progress and Standalone drill-down), filter by reading status (*In Progress*, *Unread*, *Completed*) or type (*Ebooks* / *Audiobooks*), search across titles, authors, series, tags, and file formats, and dismiss active filters via quick-clear chips
+- **Continue Reading Shelf**: Pick up right where you left off at the top of both the online Library and Offline Library, with one-click progress reset
 - **Sort by Book Type**: Easily sort library views by format/type (Ebooks vs. Audiobooks)
 - **Clean Author Names**: Bulk-format author metadata written as `Lastname, Firstname` to `Firstname Lastname` with automatic file re-organization on disk
 
 **Organization, Reading & Offline Support**
 - Configurable file rename schemes and folder structures, plus a button to open the book.
-- **Embedded Ebook Reader**: Read EPUB and PDF files directly in the browser (fully offline-ready with precached PDF.js worker)
-- **Audiobook Player**: Integrated playback controls with track seeking, chapter markers (always visible/greyed out if unavailable), and adjustable playback speeds (0.5x to 2.5x)
+- **Embedded Ebook Reader**: Read EPUB and PDF files directly in the browser (fully offline-ready with precached PDF.js worker), featuring an interactive progress scrubber with live chapter/page preview, EPUB page columns (*Auto* / *Single* / *Two-Page*), PDF continuous vertical scroll mode, and a *Keep Screen On* wake-lock toggle
+- **Audiobook Player**: Persistent bottom **Mini Player** bar so playback continues while browsing, **Sleep Timer** (timed countdown or *End of Chapter*), OS/lock-screen/Bluetooth **MediaSession** controls, chapter navigation, and adjustable playback speeds (0.5x to 2.5x)
 - **Offline PWA & On-Device Downloads**:
   - Open Bookie+ even when offline or away from your server via a build-time precached Service Worker (requires HTTPS on mobile browsers)
   - Save EPUBs, PDFs, and audiobooks (with covers and chapters) directly to your device for offline reading/listening—individually or in bulk

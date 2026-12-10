@@ -5,7 +5,7 @@ import type { Filters, User } from './types'
 // ─── Persisted preferences ────────────────────────────────────────────────────
 
 interface PersistedPrefs {
-  viewMode: 'grid' | 'list'
+  viewMode: 'grid' | 'list' | 'series'
   gridSize: number
   perPage: number
   page: number
@@ -35,7 +35,7 @@ interface StoreState extends Omit<PersistedPrefs, 'view'> {
   setPerPage: (perPage: number) => void
 
   // View preferences (persisted)
-  setViewMode: (mode: 'grid' | 'list') => void
+  setViewMode: (mode: 'grid' | 'list' | 'series') => void
   setGridSize: (size: number) => void
 
   // Selected book (detail panel / drawer)
@@ -66,6 +66,7 @@ const defaultFilters: Filters = {
   format: '',
   tag: '',
   series: '',
+  status: '',
   sort: 'author',
   order: 'asc',
 }
@@ -148,6 +149,14 @@ export const useStore = create<StoreState>()(
         filters: state.filters,
         view: state.view === 'upload' ? 'library' : state.view,
       }),
+      merge: (persisted, current) => {
+        const p = (persisted as Partial<PersistedPrefs>) || {}
+        return {
+          ...current,
+          ...p,
+          filters: { ...defaultFilters, ...(p.filters || {}) },
+        }
+      },
     },
   ),
 )

@@ -42,19 +42,31 @@ I have added the ability to host audiobooks, and the ability to listen to audiob
   - **Offline Library & Storage Manager**: Track space used on your device, sort by largest files first, and remove individual or all downloaded copies to free up space without affecting your server library
   - **Automatic Progress Sync**: Reading and listening progress made offline is queued locally and synced back to your server once reconnected
 
-<img width="788" height="521" alt="ebook detail" src="docs/screenshots/ebook_detail_dark.png" />
+### Screenshots
 
-- Book Reader screen
+- **Series Grouping View** — Group books by series with per-series completion counts and Standalone drill-down
 
-<img width="866" height="1286" alt="reader page" src="docs/screenshots/reader_page_dark.png" />
+<img width="100%" alt="Series Grouping View" src="docs/screenshots/series_view_dark.png" />
 
-- Audiobook details screen with a listen button.
+- **Continue Reading & Persistent Mini Player** — Resume in-progress books/audiobooks and keep listening while browsing
 
-<img width="774" height="515" alt="audiobook details" src="docs/screenshots/audiobook_details_dark.png" />
+<img width="100%" alt="Continue Reading and Mini Player" src="docs/screenshots/mini_player_dark.png" />
 
-- Audiobook Player Screen
+- **Ebook Details** — Edit metadata, manage tags/series, save for offline reading, or run EPUB Cleanup
 
-<img width="877" height="1277" alt="audiobook player" src="docs/screenshots/audiobook_player_dark.png" />
+<img width="720" alt="Ebook Details" src="docs/screenshots/ebook_detail_dark.png" />
+
+- **Embedded EPUB Reader** — Font size, Auto/Single/Two-Page columns, Keep Screen On, and interactive progress scrubber
+
+<img width="100%" alt="EPUB Reader" src="docs/screenshots/reader_page_dark.png" />
+
+- **Audiobook Details** — Narrator, duration, offline download, and one-click Listen
+
+<img width="720" alt="Audiobook Details" src="docs/screenshots/audiobook_details_dark.png" />
+
+- **Audiobook Player** — Fullscreen player with Minimize to Mini Player, Sleep Timer, chapters, and playback speed
+
+<img width="100%" alt="Audiobook Player" src="docs/screenshots/audiobook_player_dark.png" />
 
 
 

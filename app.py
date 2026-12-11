@@ -671,6 +671,8 @@ def create_app():
             query = query.filter(Book.is_audiobook.is_(True))
         elif fmt == "ebook":
             query = query.filter(db.or_(Book.is_audiobook.is_(False), Book.is_audiobook.is_(None)))
+        elif fmt == "paired":
+            query = query.filter(Book.companion_id.isnot(None))
         elif fmt:
             query = query.filter(Book.file_format == fmt)
         if include_series:
@@ -1098,6 +1100,43 @@ def create_app():
             "standalone_count": len(standalone_books),
             "standalone_books": [b.to_dict() for b in standalone_books[:50]],
         })
+
+    @app.route("/api/books/paired", methods=["GET"])
+    @login_required
+    def get_paired_books():
+        """Return deduplicated Ebook <-> Audiobook companion pairs matching current filters."""
+        query = _apply_book_filters(Book.query)
+        matched = query.filter(Book.companion_id.isnot(None)).all()
+        matched_ids = {b.id for b in matched}
+        # Fetch any companions not already in `matched`
+        needed_ids = {b.companion_id for b in matched if b.companion_id and b.companion_id not in matched_ids}
+        by_id = {b.id: b for b in matched}
+        if needed_ids:
+            for comp in Book.query.filter(Book.id.in_(needed_ids)).all():
+                by_id[comp.id] = comp
+
+        seen_pairs = set()
+        pairs = []
+        for b in matched:
+            comp = by_id.get(b.companion_id)
+            if not comp or bool(comp.is_audiobook) == bool(b.is_audiobook):
+                continue
+            ebook, audio = (comp, b) if b.is_audiobook else (b, comp)
+            key = (ebook.id, audio.id)
+            if key in seen_pairs:
+                continue
+            seen_pairs.add(key)
+            pairs.append({"ebook": ebook.to_dict(), "audiobook": audio.to_dict()})
+
+        order = request.args.get("order", "asc")
+        pairs.sort(
+            key=lambda p: (
+                (p["ebook"].get("author") or p["audiobook"].get("author") or "").lower(),
+                (p["ebook"].get("title") or p["ebook"].get("filename") or "").lower(),
+            ),
+            reverse=(order == "desc"),
+        )
+        return jsonify({"pairs": pairs, "total": len(pairs)})
 
     @app.route("/api/books/bulk-fetch-metadata", methods=["POST"])
     @login_required

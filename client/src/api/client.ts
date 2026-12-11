@@ -12,6 +12,7 @@ import type {
   Stats,
   UpdateInfo,
   GroupedSeriesResponse,
+  PairedBooksResponse,
 } from '../types'
 
 // ─── Base fetch wrapper ───────────────────────────────────────────────────────
@@ -167,6 +168,13 @@ export function getGroupedSeries(
 
 export function getInProgressBooks(): Promise<{ books: Book[] }> {
   return api<{ books: Book[] }>('/api/books/in-progress')
+}
+
+export function getPairedBooks(
+  params: Omit<GetBooksParams, 'page' | 'per_page'> = {},
+): Promise<PairedBooksResponse> {
+  const query = buildQueryString(params as Record<string, unknown>)
+  return api<PairedBooksResponse>(`/api/books/paired${query ? `?${query}` : ''}`)
 }
 
 // ─── Tags ─────────────────────────────────────────────────────────────────────
@@ -705,6 +713,7 @@ export default {
   getSeries,
   getGroupedSeries,
   getInProgressBooks,
+  getPairedBooks,
   // Tags admin
   adminCreateTag,
   adminDeleteTag,

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Grid2x2, List, Layers, SlidersHorizontal, ChevronDown, X, Trash2, Tag as TagIcon, CheckSquare, CloudDownload, Sparkles } from 'lucide-react'
+import { Grid2x2, List, Layers, Link2, SlidersHorizontal, ChevronDown, X, Trash2, Tag as TagIcon, CheckSquare, CloudDownload, Sparkles } from 'lucide-react'
 import { useStore } from '../store'
 import { useOfflineStore } from '../offline/store'
 import { isOfflineSupported } from '../offline/db'
@@ -14,6 +14,7 @@ const FORMAT_OPTIONS = [
   { value: '', label: 'All Formats' },
   { value: 'ebook', label: 'All Ebooks' },
   { value: 'audiobook', label: 'All Audiobooks' },
+  { value: 'paired', label: 'Paired Only' },
   { value: 'epub', label: 'EPUB' },
   { value: 'pdf', label: 'PDF' },
   { value: 'mobi', label: 'MOBI' },
@@ -480,6 +481,15 @@ export default function FilterBar() {
         >
           <Layers size={14} />
         </button>
+        <button
+          type="button"
+          onClick={() => setViewMode('paired')}
+          aria-label="Paired books view"
+          title="Paired Books (Ebook + Audiobook)"
+          className={`px-2.5 flex items-center justify-center border-l border-line transition-colors ${viewMode === 'paired' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'}`}
+        >
+          <Link2 size={14} />
+        </button>
       </div>
 
       {/* Select mode button */}
@@ -545,7 +555,7 @@ export default function FilterBar() {
               aria-expanded={mobilePanel === 'views'}
               aria-label="View options"
             >
-              {viewMode === 'grid' ? <Grid2x2 size={14} /> : viewMode === 'list' ? <List size={14} /> : <Layers size={14} />}
+              {viewMode === 'grid' ? <Grid2x2 size={14} /> : viewMode === 'list' ? <List size={14} /> : viewMode === 'series' ? <Layers size={14} /> : <Link2 size={14} />}
             </button>
 
             {/* Select trigger */}

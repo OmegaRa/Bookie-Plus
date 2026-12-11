@@ -5,7 +5,7 @@ import type { Filters, User } from './types'
 // ─── Persisted preferences ────────────────────────────────────────────────────
 
 interface PersistedPrefs {
-  viewMode: 'grid' | 'list' | 'series'
+  viewMode: 'grid' | 'list' | 'series' | 'paired'
   gridSize: number
   perPage: number
   page: number
@@ -35,7 +35,7 @@ interface StoreState extends Omit<PersistedPrefs, 'view'> {
   setPerPage: (perPage: number) => void
 
   // View preferences (persisted)
-  setViewMode: (mode: 'grid' | 'list' | 'series') => void
+  setViewMode: (mode: 'grid' | 'list' | 'series' | 'paired') => void
   setGridSize: (size: number) => void
 
   // Selected book (detail panel / drawer)

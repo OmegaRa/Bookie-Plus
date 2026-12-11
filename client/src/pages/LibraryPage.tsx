@@ -13,6 +13,7 @@ import BookDialog from '../components/BookDialog'
 import EbookReader from '../components/EbookReader'
 import ContinueReadingShelf from '../components/ContinueReadingShelf'
 import SeriesView from '../components/SeriesView'
+import PairedView from '../components/PairedView'
 
 function getPageNumbers(current: number, total: number): (number | '…')[] {
   if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1)
@@ -36,6 +37,7 @@ export default function LibraryPage() {
     queryClient.invalidateQueries({ queryKey: ['books'] })
     queryClient.invalidateQueries({ queryKey: ['in-progress'] })
     queryClient.invalidateQueries({ queryKey: ['series-grouped'] })
+    queryClient.invalidateQueries({ queryKey: ['paired-books'] })
   }
 
   const handleResetProgress = async (book: Book) => {
@@ -60,12 +62,27 @@ export default function LibraryPage() {
   }
 
   const isSeriesRoot = viewMode === 'series' && !filters.series
+  const isPairedView = viewMode === 'paired'
   const hasFiltering = Boolean(filters.q || filters.format || filters.tag || filters.series || filters.status)
 
   const { data: inProgressData } = useQuery({
     queryKey: ['in-progress'],
     queryFn: () => api.getInProgressBooks(),
-    enabled: !hasFiltering && page === 1,
+    enabled: !hasFiltering && page === 1 && !isPairedView,
+  })
+
+  const { data: pairedData, isFetching: pairedFetching } = useQuery({
+    queryKey: ['paired-books', filters.q, filters.tag, filters.series, filters.status, filters.order],
+    queryFn: () =>
+      api.getPairedBooks({
+        q: filters.q || undefined,
+        tag: filters.tag || undefined,
+        series: filters.series || undefined,
+        status: filters.status || undefined,
+        order: filters.order,
+      }),
+    enabled: isPairedView,
+    placeholderData: prev => prev,
   })
 
   const { data: seriesData, isFetching: seriesFetching } = useQuery({
@@ -97,7 +114,7 @@ export default function LibraryPage() {
         sort: filters.sort,
         order: filters.order,
       }),
-    enabled: !isSeriesRoot,
+    enabled: !isSeriesRoot && !isPairedView,
     placeholderData: prev => prev,
   })
 
@@ -146,7 +163,20 @@ export default function LibraryPage() {
           </div>
         )}
 
-        {isSeriesRoot ? (
+        {isPairedView ? (
+          pairedFetching && !pairedData ? (
+            <div className="flex items-center justify-center py-20">
+              <Loader2 className="w-8 h-8 text-accent animate-spin" />
+            </div>
+          ) : (
+            <PairedView
+              pairs={pairedData?.pairs ?? []}
+              onRead={(eb) => handleBookClick(eb)}
+              onListen={(ab) => useAudioStore.getState().openBook(ab)}
+              onOpenDetails={(b) => setSelectedBookId(b.id)}
+            />
+          )
+        ) : isSeriesRoot ? (
           seriesFetching && !seriesData ? (
             <div className="flex items-center justify-center py-20">
               <Loader2 className="w-8 h-8 text-accent animate-spin" />

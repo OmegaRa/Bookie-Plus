@@ -35,8 +35,12 @@ I have added the ability to host audiobooks, and the ability to listen to audiob
 **Organization, Reading & Offline Support**
 - Configurable file rename schemes and folder structures, plus a button to open the book.
 - **Embedded Ebook Reader**: Read EPUB and PDF files directly in the browser (fully offline-ready with precached PDF.js worker), featuring an interactive progress scrubber with live chapter/page preview, EPUB page columns (*Auto* / *Single* / *Two-Page*), PDF continuous vertical scroll mode, and a *Keep Screen On* wake-lock toggle
-- **Audiobook Player**: Persistent bottom **Mini Player** bar so playback continues while browsing, **Sleep Timer** (timed countdown or *End of Chapter*), OS/lock-screen/Bluetooth **MediaSession** controls, chapter navigation, and adjustable playback speeds (0.5x to 2.5x)
-- **Companion Progress Sync (Ebook ↔ Audiobook)**: Pair an ebook and audiobook of the same title (auto-matched in **Settings → Library** or manually linked in Book Details) so reading and listening progress stay in sync using chapter + within-chapter matching with automatic percentage fallback (works in both Bookie+ and Bookie-Reader, online and offline)
+- **Audiobook Player**: Persistent bottom **Mini Player** bar so playback continues while browsing, **Sleep Timer** (timed countdown or *End of Chapter*), OS/lock-screen/Bluetooth **MediaSession** controls, built-in pure-Python M4B/MP4 chapter extraction (`chap` & `chpl` atoms) + MP3 ID3 chapters, chapter navigation, and adjustable playback speeds (0.5x to 2.5x)
+- **Companion Progress Sync (Ebook ↔ Audiobook)**:
+  - **Auto-Link or Manual Pairing**: Automatically pair matching ebooks and audiobooks across your library in one click (**Settings → Library → Auto-Link Ebooks & Audiobooks**), or link/unlink individual pairs (with smart match suggestions) directly inside **Book Details**
+  - **Paired Books View**: Switch to the **Paired** view mode (or filter by *Paired Only*) to see all linked ebook + audiobook pairs together with direct **Read** and **Listen** buttons (works in both online and Offline Library)
+  - **Chapter-Accurate Sync with Automatic Fallback**: Matches EPUB TOC chapters to audiobook chapter markers and applies your within-chapter position—automatically falling back to overall percentage sync for files without chapter markers
+  - **Works Everywhere**: Syncs bidirectionally in Bookie+ (online and offline when both copies are downloaded) and writes Readium-compatible locators & audio timestamps so **Bookie-Reader** picks up synced progress automatically
 - **Offline PWA & On-Device Downloads**:
   - Open Bookie+ even when offline or away from your server via a build-time precached Service Worker (requires HTTPS on mobile browsers)
   - Save EPUBs, PDFs, and audiobooks (with covers and chapters) directly to your device for offline reading/listening—individually or in bulk
@@ -53,7 +57,7 @@ I have added the ability to host audiobooks, and the ability to listen to audiob
 
 <img width="100%" alt="Continue Reading and Mini Player" src="docs/screenshots/mini_player_dark.png" />
 
-- **Ebook Details** — Edit metadata, manage tags/series, save for offline reading, or run EPUB Cleanup
+- **Ebook Details** — Edit metadata, manage tags/series, link a companion audiobook for progress sync, save for offline reading, or run EPUB Cleanup
 
 <img width="720" alt="Ebook Details" src="docs/screenshots/ebook_detail_dark.png" />
 
@@ -61,13 +65,17 @@ I have added the ability to host audiobooks, and the ability to listen to audiob
 
 <img width="100%" alt="EPUB Reader" src="docs/screenshots/reader_page_dark.png" />
 
-- **Audiobook Details** — Narrator, duration, offline download, and one-click Listen
+- **Audiobook Details** — Narrator, duration, companion ebook progress sync, offline download, and one-click Listen
 
 <img width="720" alt="Audiobook Details" src="docs/screenshots/audiobook_details_dark.png" />
 
 - **Audiobook Player** — Fullscreen player with Minimize to Mini Player, Sleep Timer, chapters, and playback speed
 
 <img width="100%" alt="Audiobook Player" src="docs/screenshots/audiobook_player_dark.png" />
+
+- **Companion Progress Sync Settings** — Auto-link matching ebooks and audiobooks across your library in one click
+
+<img width="420" alt="Companion Progress Sync Settings" src="docs/screenshots/companion_sync_settings_dark.png" />
 
 
 

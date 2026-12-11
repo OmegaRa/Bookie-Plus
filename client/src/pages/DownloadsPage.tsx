@@ -7,6 +7,7 @@ import {
   HardDrive,
   Headphones,
   Layers,
+  Link2,
   List,
   Loader2,
   RefreshCw,
@@ -20,10 +21,11 @@ import { useAudioStore } from '../audio/store'
 import { type OfflineBookRecord, formatBytes, getStorageEstimate } from '../offline/db'
 import { useBookCoverUrl } from '../offline/covers'
 import { useToast } from '../contexts/toast'
-import type { Book, ReadStatusFilter, SeriesGroup } from '../types'
+import type { Book, PairedBookEntry, ReadStatusFilter, SeriesGroup } from '../types'
 import EbookReader from '../components/EbookReader'
 import ContinueReadingShelf from '../components/ContinueReadingShelf'
 import SeriesView from '../components/SeriesView'
+import PairedView from '../components/PairedView'
 
 type OfflineSort = 'recent' | 'size' | 'title' | 'author'
 
@@ -144,7 +146,7 @@ export default function DownloadsPage() {
   const [sort, setSort] = useState<OfflineSort>('recent')
   const [statusFilter, setStatusFilter] = useState<ReadStatusFilter>('')
   const [typeFilter, setTypeFilter] = useState<string>('')
-  const [offlineViewMode, setOfflineViewMode] = useState<'list' | 'series'>('list')
+  const [offlineViewMode, setOfflineViewMode] = useState<'list' | 'series' | 'paired'>('list')
   const [selectedSeries, setSelectedSeries] = useState<string>('')
   const [removingId, setRemovingId] = useState<number | null>(null)
   const [confirmClearAll, setConfirmClearAll] = useState(false)
@@ -284,6 +286,26 @@ export default function DownloadsPage() {
     }
     series.sort((a, b) => a.name.localeCompare(b.name))
     return { series, standaloneCount }
+  }, [filteredBooks])
+
+  const offlinePairedBooks = useMemo<PairedBookEntry[]>(() => {
+    const byId = new Map<number, Book>()
+    for (const rec of filteredBooks) byId.set(rec.book.id, rec.book)
+    const seen = new Set<string>()
+    const pairs: PairedBookEntry[] = []
+    for (const rec of filteredBooks) {
+      const b = rec.book
+      if (!b.companion_id) continue
+      const comp = byId.get(b.companion_id)
+      if (!comp || Boolean(comp.is_audiobook) === Boolean(b.is_audiobook)) continue
+      const ebook = b.is_audiobook ? comp : b
+      const audiobook = b.is_audiobook ? b : comp
+      const key = `${ebook.id}-${audiobook.id}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      pairs.push({ ebook, audiobook })
+    }
+    return pairs
   }, [filteredBooks])
 
   const handleResetOfflineProgress = async (book: Book) => {
@@ -578,6 +600,15 @@ export default function DownloadsPage() {
                 >
                   <Layers size={14} />
                 </button>
+                <button
+                  type="button"
+                  onClick={() => { setOfflineViewMode('paired'); setSelectedSeries('') }}
+                  aria-label="Paired books view"
+                  title="Paired Books"
+                  className={`px-2.5 flex items-center justify-center border-l border-line transition-colors ${offlineViewMode === 'paired' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'}`}
+                >
+                  <Link2 size={14} />
+                </button>
               </div>
             </div>
           </div>
@@ -650,6 +681,12 @@ export default function DownloadsPage() {
             </button>
           )}
         </div>
+      ) : offlineViewMode === 'paired' ? (
+        <PairedView
+          pairs={offlinePairedBooks}
+          onRead={(eb) => handleOpenBook(eb)}
+          onListen={(ab) => handleOpenBook(ab)}
+        />
       ) : offlineViewMode === 'series' && !selectedSeries ? (
         <SeriesView
           series={offlineSeriesData.series}

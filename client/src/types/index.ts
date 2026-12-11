@@ -118,6 +118,16 @@ export interface GroupedSeriesResponse {
   standalone_books: Book[]
 }
 
+export interface PairedBookEntry {
+  ebook: Book
+  audiobook: Book
+}
+
+export interface PairedBooksResponse {
+  pairs: PairedBookEntry[]
+  total: number
+}
+
 // ─── Settings ────────────────────────────────────────────────────────────────
 
 export interface Settings {

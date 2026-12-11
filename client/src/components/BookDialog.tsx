@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { BookOpen, Trash2, Save, Image, ChevronDown, Check, AlertCircle, X, CloudDownload, CheckCircle2, Sparkles } from 'lucide-react'
+import { BookOpen, Trash2, Save, Image, ChevronDown, Check, AlertCircle, X, CloudDownload, CheckCircle2, Sparkles, Link2, Unlink, Headphones } from 'lucide-react'
 import * as api from '../api/client'
 import { Book, Tag, MetaResult } from '../types'
 import { useOfflineStore } from '../offline/store'
@@ -166,6 +166,30 @@ export default function BookDialog({ bookId, onClose, onDelete }: BookDialogProp
   const [showCoverDialog, setShowCoverDialog] = useState(false)
   const [showReader, setShowReader] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [linkingCompanion, setLinkingCompanion] = useState(false)
+  const [selectedCompanionId, setSelectedCompanionId] = useState<string>('')
+
+  const { data: companionData, refetch: refetchCompanion } = useQuery({
+    queryKey: ['book-companion', bookId],
+    queryFn: () => api.getBookCompanion(bookId),
+    enabled: Boolean(bookId),
+  })
+
+  const handleLinkCompanion = async (targetId: number | null) => {
+    setLinkingCompanion(true)
+    try {
+      await api.setBookCompanion(bookId, targetId)
+      await refetchCompanion()
+      qc.invalidateQueries({ queryKey: ['book', bookId] })
+      qc.invalidateQueries({ queryKey: ['books'] })
+      setSelectedCompanionId('')
+      addToast('success', targetId ? 'Linked companion — progress will now stay in sync.' : 'Unlinked companion.')
+    } catch (err) {
+      addToast('error', err instanceof Error ? err.message : 'Failed to update companion link')
+    } finally {
+      setLinkingCompanion(false)
+    }
+  }
 
   // Clean up object URLs on unmount
   useEffect(() => {
@@ -522,6 +546,109 @@ export default function BookDialog({ bookId, onClose, onDelete }: BookDialogProp
               )}
             </div>
             </div>
+          </div>
+        )}
+
+        {/* Companion Progress Sync (Ebook <-> Audiobook) */}
+        {book && companionData && (
+          <div className="mx-5 mb-3 px-3 py-2.5 rounded-lg bg-surface-raised border border-line flex flex-col gap-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Link2 size={14} className="text-accent shrink-0" />
+                {companionData.companion ? (
+                  <div className="min-w-0">
+                    <span className="text-ink-muted">Synced {book.is_audiobook ? 'Ebook' : 'Audiobook'}: </span>
+                    <span className="font-medium text-ink truncate">
+                      {companionData.companion.title || companionData.companion.filename}
+                    </span>
+                    <span className="text-ink-faint ml-1.5 uppercase">
+                      ({(companionData.companion.audio_format || companionData.companion.file_format || '').replace(/^\./, '')}
+                      {companionData.companion.progress ? ` · ${Math.round(companionData.companion.progress * 100)}%` : ''})
+                    </span>
+                  </div>
+                ) : (
+                  <span className="text-ink-muted">
+                    Sync progress with a matching {book.is_audiobook ? 'ebook' : 'audiobook'}
+                  </span>
+                )}
+              </div>
+
+              {companionData.companion && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {companionData.companion.is_audiobook ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        useAudioStore.getState().openBook(companionData.companion!)
+                        onClose()
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded font-medium text-accent border border-accent/40 bg-accent/10 hover:bg-accent/20 transition-colors"
+                    >
+                      <Headphones size={12} />
+                      Listen
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    disabled={linkingCompanion}
+                    onClick={() => handleLinkCompanion(null)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded font-medium text-ink-muted border border-line hover:text-danger hover:border-danger/30 hover:bg-danger/10 transition-colors disabled:opacity-50"
+                  >
+                    <Unlink size={12} />
+                    Unlink
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {!companionData.companion && (
+              <div className="flex flex-col gap-2">
+                {companionData.candidates.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-accent/10 border border-accent/25">
+                    <span className="text-ink truncate">
+                      Suggested: <strong className="font-medium">{companionData.candidates[0].book.title || companionData.candidates[0].book.filename}</strong>
+                      <span className="text-ink-muted uppercase ml-1">
+                        ({(companionData.candidates[0].book.audio_format || companionData.candidates[0].book.file_format || '').replace(/^\./, '')})
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={linkingCompanion}
+                      onClick={() => handleLinkCompanion(companionData.candidates[0].book.id)}
+                      className="shrink-0 px-2.5 py-1 rounded font-medium bg-accent text-white hover:bg-accent-hover transition-colors disabled:opacity-50"
+                    >
+                      Link Match
+                    </button>
+                  </div>
+                )}
+
+                {companionData.available.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={selectedCompanionId}
+                      onChange={e => setSelectedCompanionId(e.target.value)}
+                      className="field !py-1 !text-xs flex-1"
+                      aria-label={`Select ${book.is_audiobook ? 'ebook' : 'audiobook'} to link`}
+                    >
+                      <option value="">Choose {book.is_audiobook ? 'an ebook' : 'an audiobook'} manually…</option>
+                      {companionData.available.map(opt => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.title}{opt.author ? ` — ${opt.author}` : ''} ({(opt.audio_format || opt.file_format || '').toUpperCase()})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!selectedCompanionId || linkingCompanion}
+                      onClick={() => handleLinkCompanion(Number(selectedCompanionId))}
+                      className="px-2.5 py-1 rounded font-medium border border-line bg-surface-card text-ink hover:border-line-strong disabled:opacity-40 transition-colors shrink-0"
+                    >
+                      Link
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 

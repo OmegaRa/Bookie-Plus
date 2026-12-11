@@ -92,6 +92,9 @@ class Book(db.Model):
     progress = db.Column(db.Float, default=0.0, nullable=False, server_default="0.0")
     progress_location = db.Column(db.Text, nullable=True)
 
+    # Linked Ebook <-> Audiobook companion for Whispersync-style progress sync
+    companion_id = db.Column(db.Integer, db.ForeignKey("books.id", ondelete="SET NULL"), nullable=True)
+
     # EPUB cleanup lock timestamp
     cleanup_started = db.Column(db.DateTime, nullable=True)
 
@@ -113,6 +116,7 @@ class Book(db.Model):
         db.Index("ix_books_date_added", "date_added"),
         db.Index("ix_books_language", "language"),
         db.Index("ix_books_series", "series"),
+        db.Index("ix_books_companion_id", "companion_id"),
     )
 
     def __init__(self, **kwargs):
@@ -156,6 +160,7 @@ class Book(db.Model):
             "read_status": self.read_status,
             "progress": self.progress,
             "progress_location": self.progress_location,
+            "companion_id": self.companion_id,
             "cleaning": self.is_cleaning(),
             "date_added": self.date_added.isoformat() if self.date_added else None,
             "date_modified": self.date_modified.isoformat() if self.date_modified else None,

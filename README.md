@@ -36,6 +36,7 @@ I have added the ability to host audiobooks, and the ability to listen to audiob
 - Configurable file rename schemes and folder structures, plus a button to open the book.
 - **Embedded Ebook Reader**: Read EPUB and PDF files directly in the browser (fully offline-ready with precached PDF.js worker), featuring an interactive progress scrubber with live chapter/page preview, EPUB page columns (*Auto* / *Single* / *Two-Page*), PDF continuous vertical scroll mode, and a *Keep Screen On* wake-lock toggle
 - **Audiobook Player**: Persistent bottom **Mini Player** bar so playback continues while browsing, **Sleep Timer** (timed countdown or *End of Chapter*), OS/lock-screen/Bluetooth **MediaSession** controls, chapter navigation, and adjustable playback speeds (0.5x to 2.5x)
+- **Companion Progress Sync (Ebook ↔ Audiobook)**: Pair an ebook and audiobook of the same title (auto-matched in **Settings → Library** or manually linked in Book Details) so reading and listening progress stay in sync using chapter + within-chapter matching with automatic percentage fallback (works in both Bookie+ and Bookie-Reader, online and offline)
 - **Offline PWA & On-Device Downloads**:
   - Open Bookie+ even when offline or away from your server via a build-time precached Service Worker (requires HTTPS on mobile browsers)
   - Save EPUBs, PDFs, and audiobooks (with covers and chapters) directly to your device for offline reading/listening—individually or in bulk

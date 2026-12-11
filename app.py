@@ -19,6 +19,7 @@ from pathlib import Path
 
 import mimetypes
 import crypto
+import companion_sync
 
 mimetypes.add_type("application/javascript", ".mjs")
 
@@ -218,7 +219,11 @@ def _extract_audio_metadata(path: Path) -> dict:
             pass
 
         # Extract Chapters
-        chapters = _extract_chapters_via_ffprobe(str(path))
+        chapters = []
+        if path.suffix.lower() in (".m4b", ".m4a", ".mp4"):
+            chapters = companion_sync.extract_mp4_chapters(str(path))
+        if not chapters:
+            chapters = _extract_chapters_via_ffprobe(str(path))
         if not chapters:
             # Fallback 1: Nero-style MP4 chapters
             if hasattr(audio, "chapters") and audio.chapters:
@@ -1015,6 +1020,7 @@ def create_app():
             filepath.unlink()
         _cleanup_empty_dirs(parent)
         cover_mgr.delete_cover(book_id)
+        Book.query.filter_by(companion_id=book_id).update({"companion_id": None})
         db.session.delete(book)
         db.session.commit()
         return jsonify({"success": True})
@@ -1235,6 +1241,7 @@ def create_app():
                 filepath.unlink()
             _cleanup_empty_dirs(parent)
             cover_mgr.delete_cover(book_id)
+            Book.query.filter_by(companion_id=book_id).update({"companion_id": None})
             db.session.delete(book)
             deleted += 1
         db.session.commit()
@@ -1374,9 +1381,48 @@ def create_app():
             abort(400)
         if not filepath.exists():
             abort(404)
-        # Flask/Werkzeug automatically handles range requests (Range header)
-        mimetype = f"audio/{book.audio_format}" if book.audio_format else "audio/mpeg"
-        return send_file(str(filepath), mimetype=mimetype)
+        _AUDIO_MIME = {
+            "mp3": "audio/mpeg",
+            "m4b": "audio/mp4",
+            "m4a": "audio/mp4",
+            "mp4": "audio/mp4",
+            "aac": "audio/aac",
+            "flac": "audio/flac",
+            "ogg": "audio/ogg",
+            "opus": "audio/opus",
+            "wma": "audio/x-ms-wma",
+        }
+        fmt = (book.audio_format or book.file_format or "").lower().lstrip(".")
+        mimetype = _AUDIO_MIME.get(fmt, f"audio/{fmt}" if fmt else "audio/mpeg")
+        return send_file(str(filepath), mimetype=mimetype, conditional=True)
+
+    def _ensure_audio_chapters(audio_book):
+        """Lazily backfill chapters for existing M4B/M4A/MP3 audiobooks that were imported without chapters."""
+        if not audio_book or not audio_book.is_audiobook:
+            return []
+        existing = []
+        if audio_book.chapters:
+            try:
+                existing = json.loads(audio_book.chapters)
+            except Exception:
+                existing = []
+        if existing:
+            return existing
+        filepath = get_book_path(audio_book)
+        if not filepath.exists():
+            return []
+        meta = _extract_audio_metadata(filepath)
+        extracted = meta.get("chapters") or []
+        changed = False
+        if extracted:
+            audio_book.chapters = json.dumps(extracted)
+            changed = True
+        if not audio_book.duration and meta.get("duration"):
+            audio_book.duration = meta["duration"]
+            changed = True
+        if changed:
+            db.session.commit()
+        return extracted
 
     @app.route("/api/audiobooks/<int:book_id>/metadata", methods=["GET"])
     @login_required
@@ -1385,6 +1431,7 @@ def create_app():
         book = Book.query.get_or_404(book_id)
         if not book.is_audiobook:
             abort(404)
+        chapters = _ensure_audio_chapters(book)
         return jsonify({
             "id": book.id,
             "title": book.title,
@@ -1392,7 +1439,7 @@ def create_app():
             "narrator": book.narrator,
             "duration": book.duration,
             "format": book.audio_format,
-            "chapters": json.loads(book.chapters) if book.chapters else [],
+            "chapters": chapters,
             "file_size": book.file_size,
         })
 
@@ -1422,9 +1469,181 @@ def create_app():
                 return jsonify({"error": "Invalid read_status value"}), 400
             book.read_status = read_status
 
-        book.date_modified = datetime.now(timezone.utc)
+        now_utc = datetime.now(timezone.utc)
+        book.date_modified = now_utc
+
+        # Companion progress sync (Ebook <-> Audiobook)
+        companion_synced = None
+        if book.companion_id and data.get("sync_companion", True) is not False:
+            companion = Book.query.get(book.companion_id)
+            if companion and bool(companion.is_audiobook) != bool(book.is_audiobook):
+                try:
+                    if not book.is_audiobook and companion.is_audiobook:
+                        # Ensure audiobook chapters are populated before chapter matching
+                        _ensure_audio_chapters(companion)
+                        # Ebook -> Audiobook
+                        ch_title = data.get("chapter_title")
+                        ch_prog = data.get("chapter_progress")
+                        if not ch_title and book.progress_location:
+                            loc_title, loc_prog = companion_sync.extract_locator_hints(book.progress_location)
+                            ch_title = ch_title or loc_title
+                            if ch_prog is None:
+                                ch_prog = loc_prog
+                        synced = companion_sync.compute_ebook_to_audio(
+                            audio_book=companion,
+                            ebook_progress=book.progress or 0.0,
+                            epub_path=get_book_path(book),
+                            chapter_title=ch_title,
+                            chapter_progress=ch_prog,
+                            read_status=book.read_status,
+                        )
+                    else:
+                        # Ensure audiobook chapters are populated before chapter matching
+                        _ensure_audio_chapters(book)
+                        # Audiobook -> Ebook
+                        audio_sec = None
+                        if book.progress_location:
+                            try:
+                                audio_sec = float(book.progress_location)
+                            except (TypeError, ValueError):
+                                audio_sec = None
+                        synced = companion_sync.compute_audio_to_ebook(
+                            ebook_book=companion,
+                            audio_book=book,
+                            audio_progress=book.progress or 0.0,
+                            audio_seconds=audio_sec,
+                            epub_path=get_book_path(companion),
+                            read_status=book.read_status,
+                        )
+                    companion.progress = synced["progress"]
+                    companion.progress_location = synced["progress_location"]
+                    companion.read_status = synced["read_status"]
+                    companion.date_modified = now_utc
+                    companion_synced = {
+                        "id": companion.id,
+                        "progress": companion.progress,
+                        "progress_location": companion.progress_location,
+                        "read_status": companion.read_status,
+                        "method": synced["method"],
+                    }
+                except Exception as exc:
+                    logger.warning("Companion sync failed for book %s -> %s: %s", book.id, companion.id, exc)
+
         db.session.commit()
-        return jsonify(book.to_dict())
+        payload = book.to_dict()
+        if companion_synced is not None:
+            payload["companion_synced"] = companion_synced
+        return jsonify(payload)
+
+    @app.route("/api/books/<int:book_id>/companion", methods=["GET"])
+    @login_required
+    def get_book_companion(book_id):
+        """Return currently linked companion book (if any) plus suggested matches."""
+        book = Book.query.get_or_404(book_id)
+        companion = Book.query.get(book.companion_id) if book.companion_id else None
+        opposite_books = Book.query.filter(Book.is_audiobook != bool(book.is_audiobook)).all()
+        candidates = companion_sync.find_companion_candidates(book, opposite_books, limit=8)
+        all_opposite = [
+            {
+                "id": b.id,
+                "title": b.title or b.filename,
+                "author": b.author,
+                "file_format": b.file_format,
+                "audio_format": b.audio_format,
+                "is_audiobook": bool(b.is_audiobook),
+                "companion_id": b.companion_id,
+            }
+            for b in sorted(opposite_books, key=lambda x: (x.title or x.filename).lower())
+        ]
+        return jsonify({
+            "companion": companion.to_dict() if companion else None,
+            "candidates": candidates,
+            "available": all_opposite,
+        })
+
+    @app.route("/api/books/<int:book_id>/companion", methods=["POST"])
+    @login_required
+    def set_book_companion(book_id):
+        """Link or unlink an ebook <-> audiobook companion pair bidirectionally."""
+        book = Book.query.get_or_404(book_id)
+        data = request.get_json(silent=True) or {}
+        target_id = data.get("companion_id")
+
+        # Unlink previous companion of `book`
+        if book.companion_id:
+            prev = Book.query.get(book.companion_id)
+            if prev and prev.companion_id == book.id:
+                prev.companion_id = None
+            book.companion_id = None
+
+        if target_id is None or target_id == "":
+            db.session.commit()
+            return jsonify({"book": book.to_dict(), "companion": None})
+
+        try:
+            target_id = int(target_id)
+        except (TypeError, ValueError):
+            return jsonify({"error": "Invalid companion_id"}), 400
+
+        target = Book.query.get_or_404(target_id)
+        if target.id == book.id:
+            return jsonify({"error": "Cannot link a book to itself"}), 400
+        if bool(target.is_audiobook) == bool(book.is_audiobook):
+            return jsonify({"error": "Companion must be the opposite format (ebook <-> audiobook)"}), 400
+
+        # Unlink any previous companion of `target`
+        if target.companion_id and target.companion_id != book.id:
+            prev_t = Book.query.get(target.companion_id)
+            if prev_t and prev_t.companion_id == target.id:
+                prev_t.companion_id = None
+
+        book.companion_id = target.id
+        target.companion_id = book.id
+        db.session.commit()
+        return jsonify({"book": book.to_dict(), "companion": target.to_dict()})
+
+    @app.route("/api/books/auto-link-companions", methods=["POST"])
+    @login_required
+    def auto_link_companions():
+        """Automatically link unlinked ebooks and audiobooks with high-confidence title/author matches."""
+        ebooks = Book.query.filter(
+            db.or_(Book.is_audiobook.is_(False), Book.is_audiobook.is_(None)),
+            Book.companion_id.is_(None),
+        ).all()
+        audiobooks = Book.query.filter(
+            Book.is_audiobook.is_(True),
+            Book.companion_id.is_(None),
+        ).all()
+
+        pairs = []
+        for eb in ebooks:
+            for ab in audiobooks:
+                sc = companion_sync.match_score(eb, ab)
+                if sc >= 85:
+                    pairs.append((sc, eb, ab))
+        pairs.sort(key=lambda x: -x[0])
+
+        used_eb = set()
+        used_ab = set()
+        linked = []
+        for sc, eb, ab in pairs:
+            if eb.id in used_eb or ab.id in used_ab:
+                continue
+            eb.companion_id = ab.id
+            ab.companion_id = eb.id
+            used_eb.add(eb.id)
+            used_ab.add(ab.id)
+            linked.append({
+                "ebook_id": eb.id,
+                "ebook_title": eb.title or eb.filename,
+                "audiobook_id": ab.id,
+                "audiobook_title": ab.title or ab.filename,
+                "score": sc,
+            })
+
+        if linked:
+            db.session.commit()
+        return jsonify({"linked_count": len(linked), "pairs": linked})
 
     @app.route("/api/books/<int:book_id>/rename", methods=["POST"])
     @login_required
@@ -2277,6 +2496,8 @@ def _migrate_db(app):
         "ALTER TABLE books ADD COLUMN read_status TEXT DEFAULT 'unread'",
         "ALTER TABLE books ADD COLUMN progress REAL DEFAULT 0.0",
         "ALTER TABLE books ADD COLUMN progress_location TEXT",
+        "ALTER TABLE books ADD COLUMN companion_id INTEGER REFERENCES books(id)",
+        "CREATE INDEX IF NOT EXISTS ix_books_companion_id ON books (companion_id)",
     ]
     with app.app_context():
         with db.engine.connect() as conn:

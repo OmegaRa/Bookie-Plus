@@ -40,6 +40,7 @@ export interface Book {
   read_status?: string
   progress?: number
   progress_location?: string | null
+  companion_id?: number | null
 
   // Timestamps
   date_added: string

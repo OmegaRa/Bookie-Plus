@@ -519,8 +519,54 @@ export function sendBook(bookId: number, recipient?: string): Promise<{ success:
   })
 }
 
-export function saveBookProgress(id: number, data: { progress: number; progress_location?: string | null; read_status?: string }): Promise<Book> {
-  return api<Book>(`/api/books/${id}/progress`, {
+export interface CompanionOption {
+  id: number
+  title: string
+  author: string | null
+  file_format: string
+  audio_format: string | null
+  is_audiobook: boolean
+  companion_id: number | null
+}
+
+export interface CompanionInfoResponse {
+  companion: Book | null
+  candidates: { score: number; book: Book }[]
+  available: CompanionOption[]
+}
+
+export function getBookCompanion(id: number): Promise<CompanionInfoResponse> {
+  return api<CompanionInfoResponse>(`/api/books/${id}/companion`)
+}
+
+export function setBookCompanion(
+  id: number,
+  companionId: number | null,
+): Promise<{ book: Book; companion: Book | null }> {
+  return api<{ book: Book; companion: Book | null }>(`/api/books/${id}/companion`, {
+    method: 'POST',
+    body: JSON.stringify({ companion_id: companionId }),
+  })
+}
+
+export function autoLinkCompanions(): Promise<{
+  linked_count: number
+  pairs: { ebook_id: number; ebook_title: string; audiobook_id: number; audiobook_title: string; score: number }[]
+}> {
+  return api(`/api/books/auto-link-companions`, { method: 'POST' })
+}
+
+export function saveBookProgress(
+  id: number,
+  data: {
+    progress: number
+    progress_location?: string | null
+    read_status?: string
+    chapter_title?: string
+    chapter_progress?: number
+  },
+): Promise<Book & { companion_synced?: { id: number; progress: number; progress_location: string | null; read_status: string; method: string } }> {
+  return api(`/api/books/${id}/progress`, {
     method: 'POST',
     body: JSON.stringify(data),
   })
@@ -691,6 +737,9 @@ export default {
   setDefaultEmailAddress,
   sendBook,
   saveBookProgress,
+  getBookCompanion,
+  setBookCompanion,
+  autoLinkCompanions,
   // EPUB Cleanup
   cleanupBook,
   bulkCleanupBooks,

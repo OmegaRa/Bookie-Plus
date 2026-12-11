@@ -26,6 +26,8 @@ interface ProgressPatch {
   progress: number
   progress_location?: string | null
   read_status?: string
+  chapter_title?: string
+  chapter_progress?: number
 }
 
 interface OfflineStoreState {
@@ -360,6 +362,41 @@ export const useOfflineStore = create<OfflineStoreState>((set, get) => ({
         },
       }))
       await updateOfflineBookRecord(updatedRecord).catch(() => {})
+
+      // If this book has a linked companion that is also downloaded locally,
+      // mirror progress locally right away so offline switching picks up cleanly.
+      const compId = updatedRecord.book.companion_id
+      if (compId) {
+        const compRec = get().downloadedBooks[compId]
+        if (compRec) {
+          let compLocation: string | null = null
+          if (patch.progress <= 0 && patch.read_status === 'unread') {
+            compLocation = null
+          } else if (compRec.book.is_audiobook && compRec.book.duration && compRec.book.duration > 0) {
+            compLocation = String((patch.progress * compRec.book.duration).toFixed(2))
+          } else if ((compRec.book.file_format || '').toLowerCase() === 'pdf' && compRec.book.page_count) {
+            compLocation = String(Math.max(1, Math.min(compRec.book.page_count, Math.round(patch.progress * compRec.book.page_count))))
+          }
+          const updatedComp: OfflineBookRecord = {
+            ...compRec,
+            book: {
+              ...compRec.book,
+              progress: patch.progress,
+              progress_location: compLocation,
+              read_status: patch.read_status ?? (patch.progress >= 0.99 ? 'finished' : 'reading'),
+            },
+            pendingProgressSync: pendingSync,
+            progressUpdatedAt: nowIso,
+          }
+          set(state => ({
+            downloadedBooks: {
+              ...state.downloadedBooks,
+              [compId]: updatedComp,
+            },
+          }))
+          await updateOfflineBookRecord(updatedComp).catch(() => {})
+        }
+      }
     }
 
     if (get().isOffline) {
@@ -368,8 +405,33 @@ export const useOfflineStore = create<OfflineStoreState>((set, get) => ({
     }
 
     try {
-      await api.saveBookProgress(bookId, patch)
+      const resp = await api.saveBookProgress(bookId, patch)
       await updateLocal(false)
+      // If server returned a chapter-accurate companion sync result, apply it to local companion cache too
+      if (resp?.companion_synced) {
+        const synced = resp.companion_synced
+        const compRec = get().downloadedBooks[synced.id]
+        if (compRec) {
+          const updatedComp: OfflineBookRecord = {
+            ...compRec,
+            book: {
+              ...compRec.book,
+              progress: synced.progress,
+              progress_location: synced.progress_location,
+              read_status: synced.read_status,
+            },
+            pendingProgressSync: false,
+            progressUpdatedAt: nowIso,
+          }
+          set(state => ({
+            downloadedBooks: {
+              ...state.downloadedBooks,
+              [synced.id]: updatedComp,
+            },
+          }))
+          await updateOfflineBookRecord(updatedComp).catch(() => {})
+        }
+      }
     } catch {
       // Network error or server unreachable — keep local progress queued for sync
       await updateLocal(true)

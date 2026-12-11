@@ -69,8 +69,20 @@ function ActiveAudioSession({
   const queryClient = useQueryClient()
   const audioRef = useRef<HTMLAudioElement>(null)
   const [isPlaying, setIsPlaying] = useState(false)
-  const [currentTime, setCurrentTime] = useState(0)
-  const [duration, setDuration] = useState(0)
+  const [currentTime, setCurrentTime] = useState<number>(() => {
+    const offlineRec = useOfflineStore.getState().downloadedBooks[book.id]
+    const rawLoc =
+      offlineRec?.pendingProgressSync && offlineRec.book.progress_location
+        ? offlineRec.book.progress_location
+        : book.progress_location || offlineRec?.book.progress_location
+    if (rawLoc) {
+      const secs = parseFloat(rawLoc)
+      if (!isNaN(secs) && secs > 0) return secs
+    }
+    if (book.progress && book.duration) return book.progress * book.duration
+    return 0
+  })
+  const [duration, setDuration] = useState<number>(() => book.duration || 0)
   const [volume, setVolume] = useState(1)
   const [isMuted, setIsMuted] = useState(false)
   const [metadata, setMetadata] = useState<AudiobookMetadata | null>(() => {
@@ -100,7 +112,8 @@ function ActiveAudioSession({
 
   const coverUrl = useBookCoverUrl(book, imgError)
 
-  const lastSavedTimeRef = useRef<number>(0)
+  const lastSavedTimeRef = useRef<number>(currentTime)
+  const hasInteractedRef = useRef<boolean>(false)
   const stateRef = useRef({ currentTime, duration, id: book.id, isPlaying })
 
   useEffect(() => {
@@ -154,11 +167,12 @@ function ActiveAudioSession({
     return () => clearInterval(interval)
   }, [isPlaying, duration, isLoading, book.id, currentTime, persistProgress])
 
-  // Save progress on unmount
+  // Save progress on unmount (only if user actually played or seeked)
   useEffect(() => {
     return () => {
+      if (!hasInteractedRef.current) return
       const { currentTime: currTime, duration: dur, id } = stateRef.current
-      if (dur && currTime > 0) {
+      if (dur && currTime > 0 && Math.abs(currTime - lastSavedTimeRef.current) > 1) {
         persistProgress(currTime, dur, id)
       }
     }
@@ -262,8 +276,15 @@ function ActiveAudioSession({
 
   const handlePlayPause = useCallback(() => {
     if (!audioRef.current) return
+    setAudioError(null)
+    hasInteractedRef.current = true
     if (audioRef.current.paused) {
-      audioRef.current.play().catch(err => console.error('Audio play failed:', err))
+      audioRef.current.play().catch(err => {
+        if (err?.name !== 'AbortError') {
+          console.error('Audio play failed:', err)
+          setAudioError(err?.message || 'Unable to start audio playback.')
+        }
+      })
     } else {
       audioRef.current.pause()
     }
@@ -271,6 +292,7 @@ function ActiveAudioSession({
 
   const handleSkip = useCallback((seconds: number) => {
     if (!audioRef.current) return
+    hasInteractedRef.current = true
     const dur = audioRef.current.duration || duration
     const next = Math.max(0, Math.min(dur || Infinity, audioRef.current.currentTime + seconds))
     audioRef.current.currentTime = next
@@ -279,6 +301,7 @@ function ActiveAudioSession({
 
   const handleSkipToTime = useCallback((time: number) => {
     if (!audioRef.current) return
+    hasInteractedRef.current = true
     audioRef.current.currentTime = time
     setCurrentTime(time)
   }, [])
@@ -373,6 +396,7 @@ function ActiveAudioSession({
 
   const handleTimeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const newTime = parseFloat(e.target.value)
+    hasInteractedRef.current = true
     setCurrentTime(newTime)
     if (audioRef.current) audioRef.current.currentTime = newTime
   }
@@ -411,11 +435,23 @@ function ActiveAudioSession({
         <audio
           ref={audioRef}
           src={audioSrc}
+          preload="auto"
           onPlay={() => {
             setIsPlaying(true)
+            setIsLoading(false)
+            setAudioError(null)
+            hasInteractedRef.current = true
             if (audioRef.current) audioRef.current.playbackRate = playbackSpeed
           }}
           onPause={() => setIsPlaying(false)}
+          onError={(e) => {
+            const code = e.currentTarget.error?.code
+            const msg = e.currentTarget.error?.message || `Audio playback error${code ? ` (code ${code})` : ''}`
+            console.error('Audio element error:', msg)
+            setAudioError(msg)
+            setIsLoading(false)
+            setIsPlaying(false)
+          }}
           onLoadedMetadata={(e) => {
             const dur = e.currentTarget.duration
             setDuration(dur)
@@ -439,7 +475,6 @@ function ActiveAudioSession({
           }}
           onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
           onEnded={() => setIsPlaying(false)}
-          crossOrigin={audioSrc.startsWith('blob:') ? undefined : 'anonymous'}
         />
       )}
 
@@ -552,7 +587,7 @@ function ActiveAudioSession({
               <button
                 type="button"
                 onClick={handlePlayPause}
-                disabled={isLoading}
+                disabled={!audioSrc}
                 className="p-4 bg-accent hover:bg-accent-hover disabled:bg-surface-high text-white rounded-full transition-colors shadow-lg"
                 aria-label={isPlaying ? 'Pause' : 'Play'}
               >
@@ -798,7 +833,7 @@ function ActiveAudioSession({
               <button
                 type="button"
                 onClick={handlePlayPause}
-                disabled={isLoading}
+                disabled={!audioSrc}
                 className="p-2.5 rounded-full bg-accent hover:bg-accent-hover text-white transition-colors disabled:opacity-50"
                 aria-label={isPlaying ? 'Pause' : 'Play'}
               >

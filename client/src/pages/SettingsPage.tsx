@@ -280,6 +280,19 @@ function LibraryTab() {
     onError: (e: Error) => addToast('error', e.message),
   })
 
+  const autoLinkMutation = useMutation({
+    mutationFn: () => api.autoLinkCompanions(),
+    onSuccess: (res) => {
+      if (res.linked_count > 0) {
+        addToast('success', `Linked ${res.linked_count} matching ebook/audiobook ${res.linked_count === 1 ? 'pair' : 'pairs'}.`)
+        qc.invalidateQueries({ queryKey: ['books'] })
+      } else {
+        addToast('info', 'No new unlinked ebook/audiobook matches found.')
+      }
+    },
+    onError: (e: Error) => addToast('error', e.message),
+  })
+
   function formatBytes(bytes: number | null | undefined) {
     if (bytes == null || !isFinite(bytes) || bytes < 0) return '—'
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
@@ -403,6 +416,24 @@ function LibraryTab() {
           >
             {cleanAuthorsMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" /> : null}
             Clean Author Names
+          </button>
+        </div>
+      </section>
+
+      {/* Companion Progress Sync (Ebook <-> Audiobook) */}
+      <section className="card p-5 space-y-4">
+        <h2 className="text-sm font-semibold text-ink">Companion Progress Sync</h2>
+        <p className="text-xs text-ink-muted">
+          Automatically pair ebooks and audiobooks of the same title so reading and listening progress stay in sync (by chapter + within-chapter progress, with percentage fallback). You can also link or unlink pairs manually in Book Details.
+        </p>
+        <div className="flex gap-2">
+          <button
+            className="btn-primary text-sm"
+            onClick={() => autoLinkMutation.mutate()}
+            disabled={autoLinkMutation.isPending}
+          >
+            {autoLinkMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" /> : null}
+            Auto-Link Ebooks &amp; Audiobooks
           </button>
         </div>
       </section>

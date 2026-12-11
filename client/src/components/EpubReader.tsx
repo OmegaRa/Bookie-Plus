@@ -37,14 +37,57 @@ function flattenToc(items: any[], spineItems: any[], acc: TocEntry[] = []): TocE
   return acc
 }
 
-export default function EpubReader({ book, onClose }: EpubReaderProps) {
-  const [location, setLocation] = useState<string | number | null>(() => {
-    const offlineRec = useOfflineStore.getState().downloadedBooks[book.id]
-    if (offlineRec?.pendingProgressSync && offlineRec.book.progress_location) {
-      return offlineRec.book.progress_location
+function parseSyncedLocation(rawLoc: string | null | undefined, progress: number | undefined): {
+  initialCfi: string | null
+  syncedHref: string | null
+  syncedPct: number | null
+} {
+  if (rawLoc) {
+    const trimmed = rawLoc.trim()
+    if (trimmed.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(trimmed)
+        const href = typeof parsed?.href === 'string' ? parsed.href : null
+        const totalProg = typeof parsed?.locations?.totalProgression === 'number'
+          ? parsed.locations.totalProgression
+          : typeof progress === 'number' && progress > 0
+            ? progress
+            : null
+        return { initialCfi: null, syncedHref: href, syncedPct: totalProg }
+      } catch {
+        // Fall through
+      }
     }
-    return book.progress_location || offlineRec?.book.progress_location || null
-  })
+    if (trimmed.startsWith('epubcfi(')) {
+      return { initialCfi: trimmed, syncedHref: null, syncedPct: null }
+    }
+  }
+  if (typeof progress === 'number' && progress > 0) {
+    return { initialCfi: null, syncedHref: null, syncedPct: progress }
+  }
+  return { initialCfi: null, syncedHref: null, syncedPct: null }
+}
+
+export default function EpubReader({ book, onClose }: EpubReaderProps) {
+  const initialSyncRef = useRef<{ initialCfi: string | null; syncedHref: string | null; syncedPct: number | null } | null>(null)
+  if (initialSyncRef.current === null) {
+    const offlineRec = useOfflineStore.getState().downloadedBooks[book.id]
+    const rawLoc =
+      offlineRec?.pendingProgressSync && offlineRec.book.progress_location
+        ? offlineRec.book.progress_location
+        : book.progress_location || offlineRec?.book.progress_location
+    const prog =
+      offlineRec?.pendingProgressSync && typeof offlineRec.book.progress === 'number'
+        ? offlineRec.book.progress
+        : book.progress ?? offlineRec?.book.progress
+    initialSyncRef.current = parseSyncedLocation(rawLoc, prog)
+  }
+
+  const [location, setLocation] = useState<string | number | null>(initialSyncRef.current.initialCfi)
+  const pendingJumpRef = useRef<boolean>(
+    Boolean(initialSyncRef.current.syncedHref || (initialSyncRef.current.syncedPct && initialSyncRef.current.syncedPct > 0)),
+  )
+  const userNavigatedRef = useRef<boolean>(false)
   const [url, setUrl] = useState<ArrayBuffer | string | null>(null)
   const renditionRef = useRef<any>(null)
   const tocEntriesRef = useRef<TocEntry[]>([])
@@ -199,6 +242,9 @@ export default function EpubReader({ book, onClose }: EpubReaderProps) {
 
   const handleLocationChanged = (epubcfi: string) => {
     setLocation(epubcfi)
+    // Skip saving only the single initial cover/start location before our synced jump completes
+    if (pendingJumpRef.current && !userNavigatedRef.current) return
+
     if (renditionRef.current?.book) {
       const bookObj = renditionRef.current.book
       let nextProgress = 0
@@ -213,20 +259,31 @@ export default function EpubReader({ book, onClose }: EpubReaderProps) {
       }
 
       setProgress(nextProgress)
+      const chTitle = spineIdx >= 0 ? chapterForSpineIndex(spineIdx) : ''
       if (spineIdx >= 0) {
-        setCurrentChapter(chapterForSpineIndex(spineIdx))
+        setCurrentChapter(chTitle)
+      }
+
+      let chProgress: number | undefined = undefined
+      const displayed = currentLocation?.start?.displayed
+      if (displayed && typeof displayed.page === 'number' && typeof displayed.total === 'number' && displayed.total > 0) {
+        chProgress = Math.max(0, Math.min(1, (displayed.page - 1) / displayed.total))
       }
 
       useOfflineStore.getState().saveProgress(book.id, {
         progress: nextProgress,
         progress_location: epubcfi,
         read_status: nextProgress >= 0.99 ? 'finished' : 'reading',
+        chapter_title: chTitle || undefined,
+        chapter_progress: chProgress,
       }).catch(err => console.error('Failed to save EPUB progress:', err))
     }
   }
 
   const commitScrub = (pct: number) => {
     setScrubValue(null)
+    userNavigatedRef.current = true
+    pendingJumpRef.current = false
     const rendition = renditionRef.current
     if (!rendition?.book) return
     const clamped = Math.min(0.9999, Math.max(0, pct))
@@ -411,10 +468,59 @@ export default function EpubReader({ book, onClose }: EpubReaderProps) {
                     .catch(() => {})
                 }
 
+                // Apply initial synced jump from linked audiobook if present
+                const initSync = initialSyncRef.current
+                if (pendingJumpRef.current && initSync?.syncedHref) {
+                  const targetHref = initSync.syncedHref
+                  const matchedSpine = spine?.spineItems?.find(
+                    (s: any) => s.href === targetHref || targetHref.endsWith(s.href) || s.href.endsWith(targetHref),
+                  )
+                  if (matchedSpine?.href) {
+                    rendition.display(matchedSpine.href)
+                      .catch(() => {})
+                      .finally(() => {
+                        pendingJumpRef.current = false
+                      })
+                  } else {
+                    pendingJumpRef.current = false
+                  }
+                } else if (pendingJumpRef.current && initSync?.syncedPct && initSync.syncedPct > 0 && spine?.spineItems?.length > 0) {
+                  // Jump immediately by spine index so we don't wait for slow locations.generate()
+                  const approxIdx = Math.min(spine.spineItems.length - 1, Math.floor(initSync.syncedPct * spine.spineItems.length))
+                  const approxItem = spine.get(approxIdx)
+                  if (approxItem?.href) {
+                    rendition.display(approxItem.href)
+                      .catch(() => {})
+                      .finally(() => {
+                        pendingJumpRef.current = false
+                      })
+                  } else {
+                    pendingJumpRef.current = false
+                  }
+                } else {
+                  pendingJumpRef.current = false
+                }
+
+                // Safety fallback: never block saving for more than 1.5s
+                window.setTimeout(() => {
+                  pendingJumpRef.current = false
+                }, 1500)
+
+                // Mark any explicit user relocation as user-driven
+                rendition.on('relocated', () => {
+                  if (!pendingJumpRef.current) {
+                    userNavigatedRef.current = true
+                  }
+                })
+
                 rendition.book.locations
                   .generate(1600)
-                  .then(() => setLocationsReady(true))
-                  .catch((e: any) => console.error('Failed to generate locations:', e))
+                  .then(() => {
+                    setLocationsReady(true)
+                  })
+                  .catch((e: any) => {
+                    console.error('Failed to generate locations:', e)
+                  })
               })
             }}
           />
